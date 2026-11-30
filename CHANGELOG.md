@@ -1,5 +1,13 @@
 # Changelog
 
+## [v1.5.1] - 2026-11-30
+
+### Fixed
+- **Combined Flat % Hit & Hit Rating**: Fixed Bonus Melee, Ranged, and Spell Hit undercounting when combining flat `%` hit sources (talents, racials, set bonuses) with gear Hit Rating by summing both together to match the Character Sheet. Also prevented double-counting universal hit talents already included in the game API (while keeping school-specific caster talents like *Shadow Focus*, *Suppression*, *Arcane Focus*, and *Elemental Precision* additive) and fixed Hunter hit-cap progress to use Ranged Hit.
+
+### Changed
+- **WoW: Forever Hit Caps & Breakdown Tooltips**: Automatically detects WoW: Forever clients to use **8.0%** melee/yellow (**27.0%** dual-wield white) and **17.0%** spell Raid Boss hit caps (**5.0%** melee / **4.0%** spell vs equal-level targets) while keeping Classic Era caps (`9.0%` / `28.0%` / `16.0%` / `3.0%`). Bonus Hit tooltips now display exact `From Talents / Flat %` and `From Hit Rating` breakdowns.
+
 ## [v1.5.0] - 2026-11-27
 
 ### Added
