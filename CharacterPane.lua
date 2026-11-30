@@ -439,25 +439,42 @@ function FeralCalc:CreateCharacterPane()
 
     AddStatRow("hitChance", "Bonus Melee Hit:", "Bonus Hit Chance", function(tt, s)
         if s.isCaster then
-            tt:AddDoubleLine("Bonus Spell Hit:", string.format("+%.1f%%", s.spellHitPct or 0), 1, 1, 1, 0, 1, 0)
-            if (s.talentSpellHit or 0) > 0 then
-                tt:AddDoubleLine("  From Talents:", string.format("+%.1f%%", s.talentSpellHit), 0.8, 0.8, 0.8, 0.4, 0.8, 1)
+            local spBossCap = s.spellHitCapBoss or (s.isForever and 17.0 or 16.0)
+            local spEqualCap = s.spellHitCapEqual or (s.isForever and 4.0 or 3.0)
+            local resistNote = s.isForever and "(0% miss)" or "(1% min resist)"
+            tt:AddDoubleLine("Bonus Spell Hit:", string.format("+%.2f%%", s.spellHitPct or 0), 1, 1, 1, 0, 1, 0)
+            if (s.spellHitMod or 0) > 0 then
+                tt:AddDoubleLine("  From Talents / Flat %:", string.format("+%.2f%%", s.spellHitMod), 0.8, 0.8, 0.8, 0.4, 0.8, 1)
             end
-            tt:AddDoubleLine(string.format("Lvl %d Boss Spell Hit Cap:", s.bossLevel), "16.0% (1% min resist)", 1, 1, 1, 1, 0.82, 0)
-            tt:AddDoubleLine(string.format("Lvl %d Mob Spell Hit Cap:", s.playerLevel), "3.0% (1% min resist)", 1, 1, 1, 0.8, 0.8, 0.8)
+            if (s.spellHitRating or 0) > 0 then
+                tt:AddDoubleLine("  From Hit Rating:", string.format("+%.2f%%", s.spellHitRating), 0.8, 0.8, 0.8, 0.4, 1, 0.6)
+            end
+            if (s.talentSpellHit or 0) > 0 then
+                tt:AddDoubleLine("  From School Talents:", string.format("+%.1f%%", s.talentSpellHit), 0.8, 0.8, 0.8, 0.4, 0.8, 1)
+            end
+            tt:AddDoubleLine(string.format("Lvl %d Boss Spell Hit Cap:", s.bossLevel), string.format("%.1f%% %s", spBossCap, resistNote), 1, 1, 1, 1, 0.82, 0)
+            tt:AddDoubleLine(string.format("Lvl %d Mob Spell Hit Cap:", s.playerLevel), string.format("%.1f%% %s", spEqualCap, resistNote), 1, 1, 1, 0.8, 0.8, 0.8)
         else
             local hitVal = (s.classFile == "HUNTER") and (s.rangedHitPct or s.meleeHitPct) or s.meleeHitPct
-            local talHit = (s.classFile == "HUNTER") and (s.talentRangedHit or 0) or (s.talentMeleeHit or 0)
-            tt:AddDoubleLine("Bonus Melee/Ranged Hit:", string.format("+%.1f%%", hitVal), 1, 1, 1, 0, 1, 0)
-            if talHit > 0 then
-                tt:AddDoubleLine("  From Talents:", string.format("+%.1f%%", talHit), 0.8, 0.8, 0.8, 0.4, 0.8, 1)
+            local modVal = (s.classFile == "HUNTER") and (s.rangedHitMod or s.hitMod or 0) or (s.hitMod or 0)
+            local ratVal = (s.classFile == "HUNTER") and (s.rangedHitRating or 0) or (s.meleeHitRating or 0)
+            local yBossCap = s.yellowHitCapBoss or (s.isForever and 8.0 or 9.0)
+            local wBossCap = s.whiteHitCapBoss or (s.isDualWield and (yBossCap + 19.0) or yBossCap)
+            local yCapStr = s.isForever and string.format("%.1f%%", yBossCap) or string.format("%.1f%% (8.0%% with %d WS)", yBossCap, s.equalDefense + 5)
+            local wCapStr = s.isForever and string.format("%.1f%%", wBossCap) or string.format("%.1f%% (27.0%% with %d WS)", wBossCap, s.equalDefense + 5)
+            tt:AddDoubleLine("Bonus Melee/Ranged Hit:", string.format("+%.2f%%", hitVal), 1, 1, 1, 0, 1, 0)
+            if modVal > 0 then
+                tt:AddDoubleLine("  From Talents / Flat %:", string.format("+%.2f%%", modVal), 0.8, 0.8, 0.8, 0.4, 0.8, 1)
+            end
+            if ratVal > 0 then
+                tt:AddDoubleLine("  From Hit Rating:", string.format("+%.2f%%", ratVal), 0.8, 0.8, 0.8, 0.4, 1, 0.6)
             end
             if s.isDualWield then
-                tt:AddDoubleLine(string.format("Lvl %d Boss Yellow Cap (%d Def):", s.bossLevel, s.bossDefense), string.format("9.0%% (8.0%% with %d WS)", s.equalDefense + 5), 1, 1, 1, 1, 0.82, 0)
-                tt:AddDoubleLine(string.format("Lvl %d Boss White Cap (DW):", s.bossLevel), string.format("28.0%% (27.0%% with %d WS)", s.equalDefense + 5), 1, 1, 1, 1, 0.82, 0)
+                tt:AddDoubleLine(string.format("Lvl %d Boss Yellow Cap (%d Def):", s.bossLevel, s.bossDefense), yCapStr, 1, 1, 1, 1, 0.82, 0)
+                tt:AddDoubleLine(string.format("Lvl %d Boss White Cap (DW):", s.bossLevel), wCapStr, 1, 1, 1, 1, 0.82, 0)
                 tt:AddDoubleLine(string.format("Lvl %d Mob Cap (DW White / Yellow):", s.playerLevel), "24.0% / 5.0%", 1, 1, 1, 0.8, 0.8, 0.8)
             else
-                tt:AddDoubleLine(string.format("Lvl %d Boss Hit Cap (%d Def):", s.bossLevel, s.bossDefense), string.format("9.0%% (8.0%% with %d WS)", s.equalDefense + 5), 1, 1, 1, 1, 0.82, 0)
+                tt:AddDoubleLine(string.format("Lvl %d Boss Hit Cap (%d Def):", s.bossLevel, s.bossDefense), yCapStr, 1, 1, 1, 1, 0.82, 0)
                 tt:AddDoubleLine(string.format("Lvl %d Mob Hit Cap:", s.playerLevel), "5.0%", 1, 1, 1, 0.8, 0.8, 0.8)
             end
         end
@@ -465,23 +482,29 @@ function FeralCalc:CreateCharacterPane()
 
     AddStatRow("hitCap", "White Hit Cap (Boss):", "Hit Cap Progress", function(tt, s)
         if s.isCaster then
-            tt:AddLine(string.format("Caster spells vs Level %d Boss (17%% base miss, 1%% min resist):", s.bossLevel), 0.85, 0.85, 0.85, true)
+            local spBossCap = s.spellHitCapBoss or (s.isForever and 17.0 or 16.0)
+            local spEqualCap = s.spellHitCapEqual or (s.isForever and 4.0 or 3.0)
+            local missHdr = s.isForever and "Caster spells vs Level %d Boss (17%% base miss):" or "Caster spells vs Level %d Boss (17%% base miss, 1%% min resist):"
+            local capMsg = s.isForever and "CAPPED (0.0% Miss)" or "CAPPED (99% max hit)"
+            tt:AddLine(string.format(missHdr, s.bossLevel), 0.85, 0.85, 0.85, true)
             if s.isSpellHitCappedBoss then
-                tt:AddDoubleLine(string.format("vs Lvl %d Boss (16.0%% Cap):", s.bossLevel), "CAPPED (99% max hit)", 1, 1, 1, 0, 1, 0)
+                tt:AddDoubleLine(string.format("vs Lvl %d Boss (%.1f%% Cap):", s.bossLevel, spBossCap), capMsg, 1, 1, 1, 0, 1, 0)
             else
-                tt:AddDoubleLine(string.format("vs Lvl %d Boss (16.0%% Cap):", s.bossLevel), string.format("%.1f%% Spell Hit needed", s.spellHitNeededBoss), 1, 1, 1, 1, 0.4, 0.4)
+                tt:AddDoubleLine(string.format("vs Lvl %d Boss (%.1f%% Cap):", s.bossLevel, spBossCap), string.format("%.1f%% Spell Hit needed", s.spellHitNeededBoss), 1, 1, 1, 1, 0.4, 0.4)
             end
             if s.isSpellHitCappedEqual then
-                tt:AddDoubleLine(string.format("vs Lvl %d Mob (3.0%% Cap):", s.playerLevel), "CAPPED (99% max hit)", 1, 1, 1, 0, 1, 0)
+                tt:AddDoubleLine(string.format("vs Lvl %d Mob (%.1f%% Cap):", s.playerLevel, spEqualCap), capMsg, 1, 1, 1, 0, 1, 0)
             else
-                tt:AddDoubleLine(string.format("vs Lvl %d Mob (3.0%% Cap):", s.playerLevel), string.format("%.1f%% Spell Hit needed", s.spellHitNeededEqual), 1, 1, 1, 1, 0.82, 0)
+                tt:AddDoubleLine(string.format("vs Lvl %d Mob (%.1f%% Cap):", s.playerLevel, spEqualCap), string.format("%.1f%% Spell Hit needed", s.spellHitNeededEqual), 1, 1, 1, 1, 0.82, 0)
             end
         elseif s.isDualWield then
+            local wBossCap = s.whiteHitCapBoss or (s.isForever and 27.0 or 28.0)
+            local yBossCap = s.yellowHitCapBoss or (s.isForever and 8.0 or 9.0)
             tt:AddLine("Dual-Wield white attacks (+19% DW miss penalty):", 0.85, 0.85, 0.85)
             if s.isHitCappedBoss then
-                tt:AddDoubleLine(string.format("vs Lvl %d Boss (28.0%% Cap):", s.bossLevel), "CAPPED (0.0% Miss)", 1, 1, 1, 0, 1, 0)
+                tt:AddDoubleLine(string.format("vs Lvl %d Boss (%.1f%% Cap):", s.bossLevel, wBossCap), "CAPPED (0.0% Miss)", 1, 1, 1, 0, 1, 0)
             else
-                tt:AddDoubleLine(string.format("vs Lvl %d Boss (28.0%% Cap):", s.bossLevel), string.format("%.1f%% Hit needed", s.hitNeededBoss), 1, 1, 1, 1, 0.4, 0.4)
+                tt:AddDoubleLine(string.format("vs Lvl %d Boss (%.1f%% Cap):", s.bossLevel, wBossCap), string.format("%.1f%% Hit needed", s.hitNeededBoss), 1, 1, 1, 1, 0.4, 0.4)
             end
             if s.isHitCappedEqual then
                 tt:AddDoubleLine(string.format("vs Lvl %d Mob (24.0%% Cap):", s.playerLevel), "CAPPED (0.0% Miss)", 1, 1, 1, 0, 1, 0)
@@ -491,9 +514,9 @@ function FeralCalc:CreateCharacterPane()
             tt:AddLine(" ")
             tt:AddLine("Yellow / Special attacks (no DW penalty):", 0.85, 0.85, 0.85)
             if s.isYellowHitCappedBoss then
-                tt:AddDoubleLine(string.format("vs Lvl %d Boss (9.0%% Cap):", s.bossLevel), "CAPPED (0.0% Miss)", 1, 1, 1, 0, 1, 0)
+                tt:AddDoubleLine(string.format("vs Lvl %d Boss (%.1f%% Cap):", s.bossLevel, yBossCap), "CAPPED (0.0% Miss)", 1, 1, 1, 0, 1, 0)
             else
-                tt:AddDoubleLine(string.format("vs Lvl %d Boss (9.0%% Cap):", s.bossLevel), string.format("%.1f%% Hit needed", s.yellowHitNeededBoss), 1, 1, 1, 1, 0.4, 0.4)
+                tt:AddDoubleLine(string.format("vs Lvl %d Boss (%.1f%% Cap):", s.bossLevel, yBossCap), string.format("%.1f%% Hit needed", s.yellowHitNeededBoss), 1, 1, 1, 1, 0.4, 0.4)
             end
             if s.isYellowHitCappedEqual then
                 tt:AddDoubleLine(string.format("vs Lvl %d Mob (5.0%% Cap):", s.playerLevel), "CAPPED (0.0% Miss)", 1, 1, 1, 0, 1, 0)
@@ -501,11 +524,12 @@ function FeralCalc:CreateCharacterPane()
                 tt:AddDoubleLine(string.format("vs Lvl %d Mob (5.0%% Cap):", s.playerLevel), string.format("%.1f%% Hit needed", s.yellowHitNeededEqual), 1, 1, 1, 1, 0.82, 0)
             end
         else
+            local yBossCap = s.yellowHitCapBoss or (s.isForever and 8.0 or 9.0)
             tt:AddLine("Single-wield / Ranged / Shapeshift white & yellow attacks:", 0.85, 0.85, 0.85)
             if s.isHitCappedBoss then
-                tt:AddDoubleLine(string.format("vs Lvl %d Boss (9.0%% Cap):", s.bossLevel), "CAPPED (0.0% Miss)", 1, 1, 1, 0, 1, 0)
+                tt:AddDoubleLine(string.format("vs Lvl %d Boss (%.1f%% Cap):", s.bossLevel, yBossCap), "CAPPED (0.0% Miss)", 1, 1, 1, 0, 1, 0)
             else
-                tt:AddDoubleLine(string.format("vs Lvl %d Boss (9.0%% Cap):", s.bossLevel), string.format("%.1f%% Hit needed", s.hitNeededBoss), 1, 1, 1, 1, 0.4, 0.4)
+                tt:AddDoubleLine(string.format("vs Lvl %d Boss (%.1f%% Cap):", s.bossLevel, yBossCap), string.format("%.1f%% Hit needed", s.hitNeededBoss), 1, 1, 1, 1, 0.4, 0.4)
             end
             if s.isHitCappedEqual then
                 tt:AddDoubleLine(string.format("vs Lvl %d Mob (5.0%% Cap):", s.playerLevel), "CAPPED (0.0% Miss)", 1, 1, 1, 0, 1, 0)
@@ -1604,10 +1628,11 @@ function FeralCalc:UpdateCharacterPane()
         rows.attackPower:SetText("|cFF00CCFF+" .. FormatNumber(s.maxSpellPower or 0) .. "|r")
         rows.critChance:SetText(string.format("|cFFFFFFFF%.2f%%|r", s.spellCritPct or 0))
         rows.hitChance:SetText(string.format("|cFFFFFFFF+%.1f%%|r", s.spellHitPct or 0))
+        local spBossCap = s.spellHitCapBoss or (s.isForever and 17.0 or 16.0)
         if s.isSpellHitCappedBoss then
-            rows.hitCap:SetText("|cFF00FF00CAPPED (16.0%+)|r")
+            rows.hitCap:SetText(string.format("|cFF00FF00CAPPED (%.1f%%+)|r", spBossCap))
         else
-            rows.hitCap:SetText(string.format("|cFFFF8040%.1f%% Hit needed|r", s.spellHitNeededBoss or 16.0))
+            rows.hitCap:SetText(string.format("|cFFFF8040%.1f%% Hit needed|r", s.spellHitNeededBoss or spBossCap))
         end
     elseif s.classFile == "HUNTER" then
         if self.characterPane.offenseHeader then

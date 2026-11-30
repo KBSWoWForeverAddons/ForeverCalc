@@ -905,11 +905,25 @@ function FeralCalc:GetPlayerDefense()
     return defaultBase, bonusDef
 end
 
+function FeralCalc:IsForeverClient()
+    if type(GetBuildInfo) == "function" then
+        local ok, _, _, _, tocVersion = pcall(GetBuildInfo)
+        if ok then
+            local v = SafeNumber(tocVersion, 0)
+            if v >= 16000 and v < 20000 then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 -- ============================================================================
 -- TANK MITIGATION, AVOIDANCE & OFFENSE STATS ENGINE (Druid / Warrior / Paladin)
 -- ============================================================================
 function FeralCalc:GetMitigationStats()
     local C = self.Constants
+    local isForever = self:IsForeverClient()
     local classFile, className = self:GetPlayerClass()
     local formKey, formName, formSpeed, formIndex, formSpellID, stanceDmgMult = self:GetCurrentForm()
     stanceDmgMult = stanceDmgMult or 1.0
@@ -1079,20 +1093,35 @@ function FeralCalc:GetMitigationStats()
         local ok, hitBonus = pcall(GetCombatRatingBonus, CR_HIT_MELEE or 6)
         if ok then meleeHitRating = SafeNumber(hitBonus, 0) end
     end
-    local talentMeleeHit = (talents.precision or 0) * 1.0
-        + (talents.naturesGuidance or 0) * 1.0
-        + (talents.surefooted or 0) * 1.0
-    local meleeHitPct = math.max(hitMod, meleeHitRating) + talentMeleeHit
-    local whiteHitCapBoss = isDualWield and 28.0 or 9.0
-    local whiteHitCapEqual = isDualWield and 24.0 or 5.0
-    local hitNeededBoss = math.max(0, whiteHitCapBoss - meleeHitPct)
-    local hitNeededEqual = math.max(0, whiteHitCapEqual - meleeHitPct)
-    local isHitCappedBoss = (meleeHitPct >= whiteHitCapBoss)
-    local isHitCappedEqual = (meleeHitPct >= whiteHitCapEqual)
-    local yellowHitNeededBoss = math.max(0, 9.0 - meleeHitPct)
-    local yellowHitNeededEqual = math.max(0, 5.0 - meleeHitPct)
-    local isYellowHitCappedBoss = (meleeHitPct >= 9.0)
-    local isYellowHitCappedEqual = (meleeHitPct >= 5.0)
+    local talentMeleeHit = 0
+    local meleeHitPct = hitMod + meleeHitRating
+
+    local rangedHitMod = hitMod
+    if type(GetRangedHitModifier) == "function" then
+        local ok, rh = pcall(GetRangedHitModifier)
+        if ok then rangedHitMod = SafeNumber(rh, 0) end
+    end
+    local rangedHitRating = 0
+    if type(GetCombatRatingBonus) == "function" then
+        local ok, rhBonus = pcall(GetCombatRatingBonus, CR_HIT_RANGED or 7)
+        if ok then rangedHitRating = SafeNumber(rhBonus, 0) end
+    end
+    local talentRangedHit = 0
+    local rangedHitPct = rangedHitMod + rangedHitRating
+
+    local physHitPct = (classFile == "HUNTER") and rangedHitPct or meleeHitPct
+    local yellowHitCapBoss = isForever and 8.0 or 9.0
+    local yellowHitCapEqual = 5.0
+    local whiteHitCapBoss = isDualWield and (yellowHitCapBoss + 19.0) or yellowHitCapBoss
+    local whiteHitCapEqual = isDualWield and (yellowHitCapEqual + 19.0) or yellowHitCapEqual
+    local hitNeededBoss = math.max(0, whiteHitCapBoss - physHitPct)
+    local hitNeededEqual = math.max(0, whiteHitCapEqual - physHitPct)
+    local isHitCappedBoss = (physHitPct >= whiteHitCapBoss)
+    local isHitCappedEqual = (physHitPct >= whiteHitCapEqual)
+    local yellowHitNeededBoss = math.max(0, yellowHitCapBoss - physHitPct)
+    local yellowHitNeededEqual = math.max(0, yellowHitCapEqual - physHitPct)
+    local isYellowHitCappedBoss = (physHitPct >= yellowHitCapBoss)
+    local isYellowHitCappedEqual = (physHitPct >= yellowHitCapEqual)
 
     local spellPowerBySchool = {}
     local maxSpellPower = 0
@@ -1130,21 +1159,22 @@ function FeralCalc:GetMitigationStats()
         local ok, shBonus = pcall(GetCombatRatingBonus, CR_HIT_SPELL or 8)
         if ok then spellHitRating = SafeNumber(shBonus, 0) end
     end
-    local universalSpellHit = ((classFile == "PALADIN") and (talents.precision or 0) or 0)
-        + (talents.naturesGuidance or 0) * 1.0
-        + (talents.balanceOfPower or 0) * 2.0
+    -- School-specific spell hit talents are not included in GetSpellHitModifier();
+    -- universal talents (Nature's Reach, Nature's Guidance, Balance of Power, Precision) already are.
     local schoolSpellHit = math.max(
         (talents.elementalPrecision or 0) * 2.0,
         (talents.arcaneFocus or 0) * 2.0,
         (talents.suppression or 0) * 2.0,
         (talents.shadowFocus or 0) * 2.0
     )
-    local talentSpellHit = universalSpellHit + schoolSpellHit
-    local spellHitPct = math.max(spellHitMod, spellHitRating) + talentSpellHit
-    local spellHitNeededBoss = math.max(0, 16.0 - spellHitPct)
-    local spellHitNeededEqual = math.max(0, 3.0 - spellHitPct)
-    local isSpellHitCappedBoss = (spellHitPct >= 16.0)
-    local isSpellHitCappedEqual = (spellHitPct >= 3.0)
+    local talentSpellHit = schoolSpellHit
+    local spellHitPct = spellHitMod + spellHitRating + schoolSpellHit
+    local spellHitCapBoss = isForever and 17.0 or 16.0
+    local spellHitCapEqual = isForever and 4.0 or 3.0
+    local spellHitNeededBoss = math.max(0, spellHitCapBoss - spellHitPct)
+    local spellHitNeededEqual = math.max(0, spellHitCapEqual - spellHitPct)
+    local isSpellHitCappedBoss = (spellHitPct >= spellHitCapBoss)
+    local isSpellHitCappedEqual = (spellHitPct >= spellHitCapEqual)
 
     -- Healer Stats & Mana Regen (Priest, Paladin, Druid, Shaman)
     local isHealerClass = (classFile == "PRIEST" or classFile == "PALADIN" or classFile == "DRUID" or classFile == "SHAMAN")
@@ -1209,13 +1239,6 @@ function FeralCalc:GetMitigationStats()
         local ok, rc = pcall(GetRangedCritChance)
         if ok and SafeNumber(rc, 0) > 0 then rangedCritPct = SafeNumber(rc, 0) end
     end
-    local rangedHitRating = 0
-    if type(GetCombatRatingBonus) == "function" then
-        local ok, rhBonus = pcall(GetCombatRatingBonus, CR_HIT_RANGED or 7)
-        if ok then rangedHitRating = SafeNumber(rhBonus, 0) end
-    end
-    local talentRangedHit = (talents.surefooted or 0) * 1.0
-    local rangedHitPct = math.max(hitMod, rangedHitRating) + talentRangedHit
     local rangedSpeed, rangedLow, rangedHi = 0, 0, 0
     if type(UnitRangedDamage) == "function" then
         local ok, rSpd, rLow, rHi = pcall(UnitRangedDamage, "player")
@@ -1337,21 +1360,32 @@ function FeralCalc:GetMitigationStats()
         holySpellPower = holySpellPower,
         maxSpellPower = maxSpellPower,
         spellPowerBySchool = spellPowerBySchool,
+        isForever = isForever,
         isCaster = isCaster,
         spellCritPct = spellCritPct,
         spellHitPct = spellHitPct,
+        spellHitMod = spellHitMod,
+        spellHitRating = spellHitRating,
         talentSpellHit = talentSpellHit,
+        spellHitCapBoss = spellHitCapBoss,
+        spellHitCapEqual = spellHitCapEqual,
         spellHitNeededBoss = spellHitNeededBoss,
         spellHitNeededEqual = spellHitNeededEqual,
         isSpellHitCappedBoss = isSpellHitCappedBoss,
         isSpellHitCappedEqual = isSpellHitCappedEqual,
         rangedCritPct = rangedCritPct,
         rangedHitPct = rangedHitPct,
+        rangedHitMod = rangedHitMod,
+        rangedHitRating = rangedHitRating,
         talentRangedHit = talentRangedHit,
         meleeCritPct = meleeCritPct,
         meleeHitPct = meleeHitPct,
+        hitMod = hitMod,
+        meleeHitRating = meleeHitRating,
         talentMeleeHit = talentMeleeHit,
         isDualWield = isDualWield,
+        yellowHitCapBoss = yellowHitCapBoss,
+        yellowHitCapEqual = yellowHitCapEqual,
         whiteHitCapBoss = whiteHitCapBoss,
         whiteHitCapEqual = whiteHitCapEqual,
         hitNeededBoss = hitNeededBoss,
@@ -3403,8 +3437,11 @@ function FeralCalc:DumpDebugInfo()
         stats.lowDmg, stats.hiDmg, stats.avgDmg, stats.mainSpeed, stats.percentMod
     ))
     self:Print(string.format(
-        "AttackPower: %d | Crit: %.2f%% | Bonus Hit: +%.1f%%",
-        stats.totalAP, stats.meleeCritPct, stats.meleeHitPct
+        "AttackPower: %d | Crit: %.2f%% | Melee Hit: +%.2f%% (Mod=+%.2f%%, Rating=+%.2f%%) | Spell Hit: +%.2f%% (Mod=+%.2f%%, Rating=+%.2f%%, SchoolTal=+%.1f%%) | Forever=%s",
+        stats.totalAP, stats.meleeCritPct,
+        stats.meleeHitPct, stats.hitMod or 0, stats.meleeHitRating or 0,
+        stats.spellHitPct, stats.spellHitMod or 0, stats.spellHitRating or 0, stats.talentSpellHit or 0,
+        tostring(stats.isForever)
     ))
     self:Print(string.format(
         "UnitArmor: Effective=%d (Base=%d) -> DR60=%.2f%%, DR63=%.2f%%",
