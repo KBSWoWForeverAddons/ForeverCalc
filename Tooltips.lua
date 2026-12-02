@@ -546,6 +546,14 @@ local function ParseTooltipLinesForGear(tt, info)
                 local d = leftText:match("dodge an attack by ([%d%.]+)%%")
                 if d then info.dodgePct = tonumber(d) or 0 end
             end
+            if info.parryPct == 0 then
+                local p = leftText:match("parry an attack by ([%d%.]+)%%")
+                if p then info.parryPct = tonumber(p) or 0 end
+            end
+            if info.blockPct == 0 then
+                local b = leftText:match("block attacks with a shield by ([%d%.]+)%%")
+                if b then info.blockPct = tonumber(b) or 0 end
+            end
             if info.hitPct == 0 then
                 local h = leftText:match("chance to hit by ([%d%.]+)%%")
                 if h then info.hitPct = tonumber(h) or 0 end
@@ -554,16 +562,18 @@ local function ParseTooltipLinesForGear(tt, info)
                 local def = leftText:match("[Ii]ncreased [Dd]efense %+(%d+)")
                 if def then info.defense = tonumber(def) or 0 end
             end
-            if info.health == 0 then
+            if info.health == 0 and not leftText:lower():find("5%s*sec") then
                 local hp = leftText:match("^%+(%d+)%s+[Hh]ealth")
                     or leftText:match("[Ee]quip:.-%+(%d+)%s+[Hh]ealth")
                 if hp then info.health = tonumber(hp) or 0 end
             end
-            if info.mp5 == 0 then
-                local mp5Str = leftText:match("[Rr]estores (%d+) mana per 5 sec")
-                    or leftText:match("^%+(%d+)%s+[Mm]ana every 5 sec")
-                    or leftText:match("^%+(%d+)%s+MP5")
-                if mp5Str then info.mp5 = tonumber(mp5Str) or 0 end
+            if info.hp5 == 0 and FeralCalc and FeralCalc.ParseHP5FromText then
+                local h5 = FeralCalc:ParseHP5FromText(leftText)
+                if h5 > 0 then info.hp5 = h5 end
+            end
+            if info.mp5 == 0 and FeralCalc and FeralCalc.ParseMP5FromText then
+                local m5 = FeralCalc:ParseMP5FromText(leftText)
+                if m5 > 0 then info.mp5 = m5 end
             end
             if info.healingPower == 0 then
                 local hl = leftText:match("[Ii]ncreases healing done by.-by up to (%d+)")
@@ -610,9 +620,12 @@ local function ExtractGearStats(itemLink, visibleTooltip)
         critPct = 0,
         spellCritPct = 0,
         dodgePct = 0,
+        parryPct = 0,
+        blockPct = 0,
         hitPct = 0,
         defense = 0,
         health = 0,
+        hp5 = 0,
         mp5 = 0,
         spellPower = 0,
         holySpellPower = 0,
@@ -656,9 +669,12 @@ local function ExtractGearStats(itemLink, visibleTooltip)
             info.critPct = tonumber(stats["ITEM_MOD_CRIT_RATING_SHORT"] or stats["ITEM_MOD_CRIT_MELEE_RATING_SHORT"]) or 0
             info.spellCritPct = tonumber(stats["ITEM_MOD_CRIT_SPELL_RATING_SHORT"]) or 0
             info.dodgePct = tonumber(stats["ITEM_MOD_DODGE_RATING_SHORT"]) or 0
+            info.parryPct = tonumber(stats["ITEM_MOD_PARRY_RATING_SHORT"]) or 0
+            info.blockPct = tonumber(stats["ITEM_MOD_BLOCK_RATING_SHORT"]) or 0
             info.hitPct = tonumber(stats["ITEM_MOD_HIT_RATING_SHORT"] or stats["ITEM_MOD_HIT_MELEE_RATING_SHORT"]) or 0
             info.defense = tonumber(stats["ITEM_MOD_DEFENSE_SKILL_RATING_SHORT"]) or 0
             info.health = tonumber(stats["ITEM_MOD_HEALTH_SHORT"]) or 0
+            info.hp5 = tonumber(stats["ITEM_MOD_HEALTH_REGEN_SHORT"]) or 0
             info.mp5 = tonumber(stats["ITEM_MOD_POWER_REGEN0_SHORT"]) or 0
             info.spellPower = tonumber(stats["ITEM_MOD_SPELL_POWER_SHORT"] or stats["ITEM_MOD_SPELL_DAMAGE_DONE_SHORT"]) or 0
             info.holySpellPower = tonumber(stats["ITEM_MOD_SPELL_HOLY_DAMAGE_SHORT"]) or 0
@@ -748,8 +764,8 @@ function FeralCalc:AppendItemTooltip(tooltip, tooltipData)
     local eqGear = equippedLink and ExtractGearStats(equippedLink, nil) or {
         dps = 0, speed = 0, minDmg = 0, maxDmg = 0, armor = 0,
         ap = 0, equipAP = 0, str = 0, agi = 0, sta = 0, int = 0, spi = 0,
-        critPct = 0, spellCritPct = 0, dodgePct = 0, hitPct = 0, defense = 0,
-        health = 0, mp5 = 0, spellPower = 0, holySpellPower = 0, healingPower = 0,
+        critPct = 0, spellCritPct = 0, dodgePct = 0, parryPct = 0, blockPct = 0, hitPct = 0, defense = 0,
+        health = 0, hp5 = 0, mp5 = 0, spellPower = 0, holySpellPower = 0, healingPower = 0,
         totalHealing = 0, enchantProcDPS = 0, physEnchantDPS = 0, magicEnchantDPS = 0,
         enchantIgnoresArmor = false,
     }
@@ -761,8 +777,8 @@ function FeralCalc:AppendItemTooltip(tooltip, tooltipData)
             local eqOH = ExtractGearStats(link17, nil)
             local sumKeys = {
                 "armor", "ap", "str", "agi", "sta", "int", "spi",
-                "critPct", "spellCritPct", "dodgePct", "hitPct", "defense",
-                "health", "mp5", "spellPower", "holySpellPower", "healingPower",
+                "critPct", "spellCritPct", "dodgePct", "parryPct", "blockPct", "hitPct", "defense",
+                "health", "hp5", "mp5", "spellPower", "holySpellPower", "healingPower",
                 "totalHealing", "enchantProcDPS", "physEnchantDPS", "magicEnchantDPS",
             }
             for _, k in ipairs(sumKeys) do
@@ -833,6 +849,9 @@ function FeralCalc:AppendItemTooltip(tooltip, tooltipData)
 
     local deltaCrit = (newGear.critPct - eqGear.critPct) + (deltaAgi * agiToCrit)
     local deltaDodge = (newGear.dodgePct - eqGear.dodgePct) + (deltaAgi * agiToDodge) + (deltaDef * 0.04)
+    local deltaParry = s.canParry and (((newGear.parryPct or 0) - (eqGear.parryPct or 0)) + (deltaDef * 0.04)) or 0
+    local deltaBlock = s.canBlock and (((newGear.blockPct or 0) - (eqGear.blockPct or 0)) + (deltaDef * 0.04)) or 0
+    local deltaHP5 = (newGear.hp5 or 0) - (eqGear.hp5 or 0)
 
     local bearArmorMult = 1.0
     if s.formKey == "DIRE_BEAR" then
@@ -852,7 +871,9 @@ function FeralCalc:AppendItemTooltip(tooltip, tooltipData)
     )
     local hasAnyDelta = (math.abs(deltaDPS) > 0.05) or (math.abs(deltaAP) >= 1)
         or (math.abs(deltaCrit) > 0.01) or (math.abs(deltaDodge) > 0.01)
+        or (math.abs(deltaParry) > 0.01) or (math.abs(deltaBlock) > 0.01)
         or (math.abs(deltaArmor) >= 1) or (math.abs(deltaHP) >= 1)
+        or (math.abs(deltaHP5) >= 1)
         or (math.abs(deltaHit) > 0.01) or (math.abs(deltaDef) >= 1)
         or (math.abs(deltaHolySP) >= 1) or hasHealerDelta
     if not hasAnyDelta then
@@ -980,8 +1001,29 @@ function FeralCalc:AppendItemTooltip(tooltip, tooltipData)
     if math.abs(deltaDodge) > 0.01 then
         tooltip:AddDoubleLine("  |cFF66FF99Dodge Chance:|r", FormatDelta(deltaDodge, "%", 2))
     end
+    if math.abs(deltaParry) > 0.01 then
+        tooltip:AddDoubleLine("  |cFF66FF99Parry Chance:|r", FormatDelta(deltaParry, "%", 2))
+    end
+    if math.abs(deltaBlock) > 0.01 then
+        tooltip:AddDoubleLine("  |cFF66FF99Block Chance:|r", FormatDelta(deltaBlock, "%", 2))
+    end
     if math.abs(deltaDef) >= 1 then
         tooltip:AddDoubleLine("  |cFF66FF99Defense:|r", FormatDelta(deltaDef, " Def", 0))
+    end
+    if math.abs(deltaHP5) >= 1 then
+        tooltip:AddDoubleLine(
+            "  |cFF66FF66Health Regen:|r",
+            string.format("%s |cFFAAAAAA(%s/s)|r", FormatDelta(deltaHP5, " HP5", 0), FormatDelta(deltaHP5 / 5.0, "", 1))
+        )
+    end
+    local deltaAvoid = deltaDodge + deltaParry
+    if math.abs(deltaAvoid) >= 0.1 and math.abs(deltaHP5) >= 1 and (deltaAvoid * deltaHP5 < 0) then
+        local breakEvenDPS = (math.abs(deltaHP5) / math.abs(deltaAvoid)) * 20.0
+        if deltaAvoid > 0 then
+            tooltip:AddDoubleLine("  |cFFFFD100Avoid vs HP5:|r", string.format("|cFF00FF00Avoid wins > %.0f DPS|r", breakEvenDPS))
+        else
+            tooltip:AddDoubleLine("  |cFFFFD100HP5 vs Avoid:|r", string.format("|cFF00CCFFHP5 wins < %.0f DPS|r", breakEvenDPS))
+        end
     end
     if math.abs(deltaArmor) >= 1 then
         local armorText = (bearArmorMult > 1.0 and math.abs(deltaBaseArmor) >= 1)

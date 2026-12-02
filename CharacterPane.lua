@@ -293,6 +293,54 @@ function FeralCalc:CreateCharacterPane()
         tt:AddDoubleLine("Avoidance-Adjusted EHP:", FormatNumber(s.avoidanceEHP), 1, 1, 1, 0, 0.8, 1)
     end)
 
+    AddStatRow("hp5", "Health per 5:", "Health Regen (HP5) vs Avoidance", function(tt, s)
+        local hp5 = math.floor((s.gearHP5 or 0) + 0.5)
+        tt:AddDoubleLine("Equipped Health Regen:", string.format("%d HP5 (%.1f HPS)", hp5, s.gearHPS or 0), 1, 1, 1, 0, 1, 0)
+        if type(s.gearHP5Sources) == "table" and #s.gearHP5Sources > 0 then
+            for _, src in ipairs(s.gearHP5Sources) do
+                tt:AddDoubleLine("  " .. tostring(src.name) .. ":", string.format("+%d HP5", math.floor((src.hp5 or 0) + 0.5)), 0.8, 0.8, 0.8, 0.6, 1, 0.6)
+            end
+        end
+        tt:AddLine(" ")
+        tt:AddLine(s.canParry and "1% Dodge / Parry vs HP5:" or "1% Dodge vs HP5:", 1, 0.82, 0)
+        if hp5 > 0 then
+            tt:AddDoubleLine(
+                string.format("1%% %s beats %d HP5 above:", s.canParry and "Avoid" or "Dodge", hp5),
+                string.format("%.0f DPS (post-armor)", s.hp5BreakEvenPostArmorDPS or 0),
+                1, 1, 1, 0, 1, 0
+            )
+            tt:AddDoubleLine(
+                "  Equiv. Net DTPS / Raw DPS:",
+                string.format("%.0f / %.0f DPS", s.hp5BreakEvenNetDTPS or 0, s.hp5BreakEvenRawDPS or 0),
+                0.8, 0.8, 0.8, 0.8, 0.9, 1
+            )
+        end
+        local soloDPS = s.refSoloDPS or 100
+        local dungeonDPS = s.refDungeonDPS or 250
+        local raidDPS = s.refRaidDPS or 600
+        tt:AddDoubleLine(string.format("vs %d DPS (Solo/Light):", soloDPS), string.format("1%% = %.1f HP5", soloDPS * 0.05), 1, 1, 1, 0.9, 0.9, 0.9)
+        tt:AddDoubleLine(string.format("vs %d DPS (Dungeon):", dungeonDPS), string.format("1%% = %.1f HP5", dungeonDPS * 0.05), 1, 1, 1, 1, 0.82, 0)
+        tt:AddDoubleLine(string.format("vs %d DPS (Raid Boss):", raidDPS), string.format("1%% = %.1f HP5", raidDPS * 0.05), 1, 1, 1, 1, 0.5, 0.2)
+        if s.canParry then
+            tt:AddLine("Parry matches Dodge mitigation + grants Parry-Haste (extra TPS).", 0.6, 0.9, 1.0, true)
+        end
+        if s.canBlock then
+            if (s.blockValue or 0) > 0 then
+                tt:AddDoubleLine(
+                    string.format("1%% Block (BV %d, 2.0s swing):", math.floor(s.blockValue + 0.5)),
+                    string.format("%.1f HP5", s.block1PctHP5 or 0),
+                    1, 1, 1, 0.4, 0.8, 1
+                )
+                if not s.isCrushImmune then
+                    tt:AddLine("Block also helps push Crushing Blows (1.5x) off the 102.4% table.", 1.0, 0.82, 0.0, true)
+                end
+            else
+                tt:AddLine("Equip a shield to compare 1% Block Value vs HP5.", 0.7, 0.7, 0.7, true)
+            end
+        end
+        tt:AddLine("Dodge/Parry scale with boss damage & prevent spikes; HP5 works vs magic/bleeds and downtime.", 0.75, 0.75, 0.75, true)
+    end)
+
     -- =========================================================================
     -- SECTION 2: AVOIDANCE & BOSS TABLE
     -- =========================================================================
@@ -1582,6 +1630,13 @@ function FeralCalc:UpdateCharacterPane()
 
     rows.ehp:SetText("|cFF00FF00" .. FormatNumber(s.physicalEHP) .. "|r")
     rows.avoidEhp:SetText("|cFF00CCFF" .. FormatNumber(s.avoidanceEHP) .. "|r")
+    if rows.hp5 then
+        if (s.gearHP5 or 0) > 0 then
+            rows.hp5:SetText(string.format("|cFF00FF00%d HP5|r |cFFAAAAAA(%.1f/s)|r", math.floor(s.gearHP5 + 0.5), s.gearHPS or 0))
+        else
+            rows.hp5:SetText("|cFF8888880 HP5|r")
+        end
+    end
 
     -- Section 2: Avoidance & Boss Table
     local bonusDef = math.floor(s.armorDefense + 0.5)

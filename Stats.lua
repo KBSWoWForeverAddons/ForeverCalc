@@ -470,6 +470,155 @@ function FeralCalc:GetWeaponEnchantBonus(itemLink)
     return nil
 end
 
+local function MatchRegenPatterns(txt, patterns)
+    txt = SafeString(txt)
+    if not txt or txt == "" then return 0 end
+    local low = txt:lower()
+    if low:find("^use:") or low:find("chance on hit:") or low:find("for %d+ sec") then
+        return 0
+    end
+    for _, pat in ipairs(patterns) do
+        local val = low:match(pat)
+        if val then
+            return tonumber(val) or 0
+        end
+    end
+    return 0
+end
+
+local HP5_TEXT_PATTERNS = {
+    "restores%s+%+?(%d+)%s+health%s+and%s+mana.-5%s*sec",
+    "restores%s+%+?(%d+)%s+mana%s+and%s+health.-5%s*sec",
+    "restores%s+%+?(%d+)%s+health.-5%s*sec",
+    "^%+?(%d+)%s+health%s+and%s+mana.-5%s*sec",
+    "^%+?(%d+)%s+mana%s+and%s+health.-5%s*sec",
+    "^%+?(%d+)%s+health%s+per%s+5",
+    "^%+?(%d+)%s+health%s+every%s+5",
+    "^%+(%d+)%s+hp5",
+    "equip:.-%+(%d+)%s+hp5",
+}
+
+local MP5_TEXT_PATTERNS = {
+    "restores%s+%+?(%d+)%s+health%s+and%s+mana.-5%s*sec",
+    "restores%s+%+?(%d+)%s+mana%s+and%s+health.-5%s*sec",
+    "restores%s+%+?(%d+)%s+mana.-5%s*sec",
+    "^%+?(%d+)%s+mana%s+and%s+health.-5%s*sec",
+    "^%+?(%d+)%s+health%s+and%s+mana.-5%s*sec",
+    "^%+?(%d+)%s+mana%s+per%s+5",
+    "^%+?(%d+)%s+mana%s+every%s+5",
+    "^%+(%d+)%s+mp5",
+    "equip:.-%+(%d+)%s+mp5",
+}
+
+function FeralCalc:ParseHP5FromText(txt)
+    return MatchRegenPatterns(txt, HP5_TEXT_PATTERNS)
+end
+
+function FeralCalc:ParseMP5FromText(txt)
+    return MatchRegenPatterns(txt, MP5_TEXT_PATTERNS)
+end
+
+local hp5Scanner
+function FeralCalc:GetGearHP5()
+    if type(GetInventoryItemLink) ~= "function" then
+        return 0, {}
+    end
+
+    local slotLinks = {}
+    for slot = 1, 18 do
+        local okLink, link = pcall(GetInventoryItemLink, "player", slot)
+        slotLinks[slot] = (okLink and SafeString(link)) or ""
+    end
+
+    local cacheKey = table.concat(slotLinks, "|")
+    if self.hp5CacheKey == cacheKey then
+        return self.cachedGearHP5 or 0, self.cachedGearHP5Sources or {}
+    end
+
+    if not hp5Scanner and type(CreateFrame) == "function" and UIParent then
+        hp5Scanner = CreateFrame("GameTooltip", "FeralCalcHP5Scanner", UIParent, "GameTooltipTemplate")
+        hp5Scanner:SetOwner(UIParent, "ANCHOR_NONE")
+    end
+
+    local getItemStats = (C_Item and type(C_Item.GetItemStats) == "function" and C_Item.GetItemStats)
+        or (type(GetItemStats) == "function" and GetItemStats)
+
+    local totalHP5 = 0
+    local sources = {}
+    local seenSetLines = {}
+
+    for slot = 1, 18 do
+        local link = slotLinks[slot]
+        if link ~= "" then
+            local apiHP5 = 0
+            if getItemStats then
+                local okStats, itemStats = pcall(getItemStats, link)
+                if okStats and type(itemStats) == "table" then
+                    apiHP5 = SafeNumber(tonumber(itemStats["ITEM_MOD_HEALTH_REGEN_SHORT"]), 0)
+                end
+            end
+
+            local parsedHP5 = 0
+            if hp5Scanner then
+                hp5Scanner:ClearLines()
+                local loaded = false
+                if hp5Scanner.SetInventoryItem then
+                    local okInv, hasItem = pcall(hp5Scanner.SetInventoryItem, hp5Scanner, "player", slot)
+                    if okInv and hasItem and (hp5Scanner:NumLines() or 0) > 0 then
+                        loaded = true
+                    end
+                end
+                if not loaded and hp5Scanner.SetHyperlink then
+                    hp5Scanner:ClearLines()
+                    pcall(hp5Scanner.SetHyperlink, hp5Scanner, link)
+                end
+
+                local numLines = hp5Scanner:NumLines() or 0
+                for i = 2, numLines do
+                    local fs = _G["FeralCalcHP5ScannerTextLeft" .. i]
+                    local txt = fs and SafeString(fs:GetText())
+                    if txt and txt ~= "" then
+                        if txt:match("^%(%d+%)%s*[Ss]et:") or txt:match("^[Ss]et:") then
+                            local r, g = 1, 1
+                            if fs.GetTextColor then
+                                local okC, cr, cg = pcall(fs.GetTextColor, fs)
+                                if okC and cr and cg then
+                                    r, g = cr, cg
+                                end
+                            end
+                            if g > 0.7 and r < 0.4 and not seenSetLines[txt] then
+                                seenSetLines[txt] = true
+                                local setHP5 = self:ParseHP5FromText(txt)
+                                if setHP5 > 0 then
+                                    totalHP5 = totalHP5 + setHP5
+                                    table.insert(sources, { name = "Set Bonus", hp5 = setHP5 })
+                                end
+                            end
+                        else
+                            local val = self:ParseHP5FromText(txt)
+                            if val > 0 then
+                                parsedHP5 = parsedHP5 + val
+                            end
+                        end
+                    end
+                end
+            end
+
+            local slotHP5 = math.max(apiHP5, parsedHP5)
+            if slotHP5 > 0 then
+                totalHP5 = totalHP5 + slotHP5
+                local itemName = link:match("%[(.-)%]") or ("Slot " .. slot)
+                table.insert(sources, { name = itemName, hp5 = slotHP5 })
+            end
+        end
+    end
+
+    self.hp5CacheKey = cacheKey
+    self.cachedGearHP5 = totalHP5
+    self.cachedGearHP5Sources = sources
+    return totalHP5, sources
+end
+
 function FeralCalc:GetCurrentForm()
     local classFile = self:GetPlayerClass()
     local formIndex = 0
@@ -1077,6 +1226,17 @@ function FeralCalc:GetMitigationStats()
     local avoidanceFraction = math.min(0.99, math.max(0, totalAvoidancePct / 100))
     local avoidanceEHP = physicalEHP / (1 - avoidanceFraction)
 
+    local gearHP5, gearHP5Sources = self:GetGearHP5()
+    local gearHPS = gearHP5 / 5.0
+    local hp5BreakEvenPostArmorDPS = gearHP5 * 20.0
+    local hp5BreakEvenNetDTPS = hp5BreakEvenPostArmorDPS * math.max(0.05, 1 - avoidanceFraction)
+    local hp5BreakEvenRawDPS = hp5BreakEvenPostArmorDPS / math.max(0.05, 1 - effectiveDR63)
+    local block1PctHP5 = (canBlock and blockValue > 0) and (blockValue * 0.025) or 0
+    local lvlScale = math.max(0.10, math.min(1.0, (playerLevel / 60) ^ 2))
+    local refSoloDPS = math.floor(100 * lvlScale + 0.5)
+    local refDungeonDPS = math.floor(250 * lvlScale + 0.5)
+    local refRaidDPS = math.floor(600 * lvlScale + 0.5)
+
     -- Offense Crit, Hit & Spell Power
     local meleeCritPct = 0
     if type(GetCritChance) == "function" then
@@ -1326,6 +1486,16 @@ function FeralCalc:GetMitigationStats()
         physicalEHP = physicalEHP,
         physicalEHP60 = physicalEHP60,
         avoidanceEHP = avoidanceEHP,
+        gearHP5 = gearHP5,
+        gearHPS = gearHPS,
+        gearHP5Sources = gearHP5Sources,
+        hp5BreakEvenPostArmorDPS = hp5BreakEvenPostArmorDPS,
+        hp5BreakEvenNetDTPS = hp5BreakEvenNetDTPS,
+        hp5BreakEvenRawDPS = hp5BreakEvenRawDPS,
+        block1PctHP5 = block1PctHP5,
+        refSoloDPS = refSoloDPS,
+        refDungeonDPS = refDungeonDPS,
+        refRaidDPS = refRaidDPS,
 
         -- Avoidance & Boss Table
         baseDefense = baseDefense,
@@ -3450,6 +3620,10 @@ function FeralCalc:DumpDebugInfo()
     self:Print(string.format(
         "Defense: %d (%d+%.1f) | Dodge=%.2f%% | Parry=%.2f%% | Block=%.2f%% | Miss=%.2f%% | Table=%.2f%%",
         stats.totalDefense, stats.baseDefense, stats.armorDefense, stats.dodgePct, stats.parryPct, stats.blockPct, stats.bossMissPct, stats.combatTablePct
+    ))
+    self:Print(string.format(
+        "HP5: %d (%.1f HPS) | 1%% Dodge Break-Even: %.0f post-armor DPS",
+        math.floor((stats.gearHP5 or 0) + 0.5), stats.gearHPS or 0, stats.hp5BreakEvenPostArmorDPS or 0
     ))
 
     self:Print("--- Discovered Talents ---")
