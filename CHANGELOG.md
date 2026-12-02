@@ -1,5 +1,12 @@
 # Changelog
 
+## [v1.6.0] - 2026-12-02
+
+### Added
+- **Health per 5 (HP5) & Avoidance vs HP5 Analysis**: Added a **Health per 5** row under **Mitigation & Health** tracking passive health regeneration from equipped gear, active set bonuses, and passive regen buffs (*Demon Armor*, *Demon Skin*, and *Troll's Blood* potions, excluding temporary HoTs). Hovering shows a per-item/buff breakdown, the incoming enemy DPS break-even point for `1%` Dodge/Parry vs your HP5, **Solo / Dungeon / Raid Boss** `(HP5 wins)` / `(Dodge wins)` verdicts, and `1%` Block Value & Crush Cap comparisons for shield tanks.
+- **Warlock Health / Life Tap MP5 Row**: Added a Warlock-only **Health / Life Tap** row inside **Caster Offense** converting passive HP5 into guaranteed **Life Tap MP5** and **Mana/min** (including **Improved Life Tap** talent scaling).
+- **HP5, Parry & Block Gear Comparison Tooltips**: Gear upgrade tooltips now parse HP5, combined `"health and mana per 5"` items (for both HP5 and MP5), Parry Chance, and Block Chance, and show an automatic **`Avoid vs HP5`** break-even DPS line whenever an item trades Dodge/Parry against HP5.
+
 ## [v1.5.1] - 2026-11-30
 
 ### Fixed
