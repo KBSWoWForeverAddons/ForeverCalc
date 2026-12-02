@@ -474,7 +474,7 @@ local function MatchRegenPatterns(txt, patterns)
     txt = SafeString(txt)
     if not txt or txt == "" then return 0 end
     local low = txt:lower()
-    if low:find("^use:") or low:find("chance on hit:") or low:find("for %d+ sec") then
+    if low:find("^use:") or low:find("chance on hit:") or low:find("for %d+ sec") or low:find("over %d+ sec") then
         return 0
     end
     for _, pat in ipairs(patterns) do
@@ -490,6 +490,8 @@ local HP5_TEXT_PATTERNS = {
     "restores%s+%+?(%d+)%s+health%s+and%s+mana.-5%s*sec",
     "restores%s+%+?(%d+)%s+mana%s+and%s+health.-5%s*sec",
     "restores%s+%+?(%d+)%s+health.-5%s*sec",
+    "regenerates?%s+%+?(%d+)%s+health.-5%s*sec",
+    "health%s+regeneration%s+by%s+%+?(%d+).-%s*5%s*sec",
     "^%+?(%d+)%s+health%s+and%s+mana.-5%s*sec",
     "^%+?(%d+)%s+mana%s+and%s+health.-5%s*sec",
     "^%+?(%d+)%s+health%s+per%s+5",
@@ -619,6 +621,96 @@ function FeralCalc:GetGearHP5()
     return totalHP5, sources
 end
 
+local buffHp5Scanner
+function FeralCalc:GetBuffHP5()
+    local activeBuffs = {}
+    local buffKeys = {}
+
+    if C_UnitAuras and type(C_UnitAuras.GetAuraDataByIndex) == "function" then
+        for i = 1, 40 do
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+            if not ok or aura == nil then break end
+            local aID = SafeNumber(aura.spellId, 0)
+            local aName = SafeString(aura.name)
+            table.insert(activeBuffs, { index = i, name = aName, spellId = aID })
+            table.insert(buffKeys, tostring(aID) .. ":" .. tostring(aName or ""))
+        end
+    elseif type(UnitBuff) == "function" then
+        for i = 1, 40 do
+            local ok, name, _, _, _, _, _, _, _, _, sID = pcall(UnitBuff, "player", i)
+            if not ok or name == nil then break end
+            local uName = SafeString(name)
+            local uID = SafeNumber(sID, 0)
+            table.insert(activeBuffs, { index = i, name = uName, spellId = uID })
+            table.insert(buffKeys, tostring(uID) .. ":" .. tostring(uName or ""))
+        end
+    end
+
+    local cacheKey = table.concat(buffKeys, "|")
+    if self.buffHp5CacheKey == cacheKey then
+        return self.cachedBuffHP5 or 0, self.cachedBuffHP5Sources or {}
+    end
+
+    if not buffHp5Scanner and type(CreateFrame) == "function" and UIParent then
+        buffHp5Scanner = CreateFrame("GameTooltip", "FeralCalcBuffHP5Scanner", UIParent, "GameTooltipTemplate")
+        buffHp5Scanner:SetOwner(UIParent, "ANCHOR_NONE")
+    end
+
+    local buffHP5 = 0
+    local sources = {}
+
+    for _, b in ipairs(activeBuffs) do
+        local val = 0
+        if buffHp5Scanner then
+            buffHp5Scanner:ClearLines()
+            local loaded = false
+            if buffHp5Scanner.SetUnitBuff then
+                local okB = pcall(buffHp5Scanner.SetUnitBuff, buffHp5Scanner, "player", b.index)
+                if okB and (buffHp5Scanner:NumLines() or 0) > 0 then
+                    loaded = true
+                end
+            end
+            if not loaded and buffHp5Scanner.SetUnitAura then
+                buffHp5Scanner:ClearLines()
+                local okA = pcall(buffHp5Scanner.SetUnitAura, buffHp5Scanner, "player", b.index, "HELPFUL")
+                if okA and (buffHp5Scanner:NumLines() or 0) > 0 then
+                    loaded = true
+                end
+            end
+            if loaded then
+                local numLines = buffHp5Scanner:NumLines() or 0
+                for lineIdx = 2, numLines do
+                    local fs = _G["FeralCalcBuffHP5ScannerTextLeft" .. lineIdx]
+                    local txt = fs and SafeString(fs:GetText())
+                    if txt and txt ~= "" then
+                        local parsed = self:ParseHP5FromText(txt)
+                        if parsed > 0 then
+                            val = val + parsed
+                        end
+                    end
+                end
+            end
+        end
+
+        if val == 0 and (b.spellId or 0) > 0 then
+            local desc = self:GetSpellDescriptionText(b.spellId)
+            if desc and desc ~= "" then
+                val = self:ParseHP5FromText(desc)
+            end
+        end
+
+        if val > 0 then
+            buffHP5 = buffHP5 + val
+            table.insert(sources, { name = (b.name or "Buff") .. " (Buff)", hp5 = val })
+        end
+    end
+
+    self.buffHp5CacheKey = cacheKey
+    self.cachedBuffHP5 = buffHP5
+    self.cachedBuffHP5Sources = sources
+    return buffHP5, sources
+end
+
 function FeralCalc:GetCurrentForm()
     local classFile = self:GetPlayerClass()
     local formIndex = 0
@@ -719,6 +811,7 @@ function FeralCalc:GetTalentStats()
         impVoidwalker = 0,
         impFirebolt = 0,
         impLashOfPain = 0,
+        impLifeTap = 0,
         meditation = 0,
         reflection = 0,
         spiritualGuidance = 0,
@@ -1226,9 +1319,17 @@ function FeralCalc:GetMitigationStats()
     local avoidanceFraction = math.min(0.99, math.max(0, totalAvoidancePct / 100))
     local avoidanceEHP = physicalEHP / (1 - avoidanceFraction)
 
-    local gearHP5, gearHP5Sources = self:GetGearHP5()
-    local gearHPS = gearHP5 / 5.0
-    local hp5BreakEvenPostArmorDPS = gearHP5 * 20.0
+    local gearOnlyHP5, gearOnlySources = self:GetGearHP5()
+    local buffHP5, buffSources = self:GetBuffHP5()
+    local totalHP5 = gearOnlyHP5 + buffHP5
+    local gearHP5Sources = {}
+    for _, src in ipairs(gearOnlySources or {}) do table.insert(gearHP5Sources, src) end
+    for _, src in ipairs(buffSources or {}) do table.insert(gearHP5Sources, src) end
+    local gearHP5 = totalHP5
+    local gearHPS = totalHP5 / 5.0
+    local lifeTapMult = 1.0 + 0.10 * (talents.impLifeTap or 0)
+    local lifeTapMP5 = totalHP5 * lifeTapMult
+    local hp5BreakEvenPostArmorDPS = totalHP5 * 20.0
     local hp5BreakEvenNetDTPS = hp5BreakEvenPostArmorDPS * math.max(0.05, 1 - avoidanceFraction)
     local hp5BreakEvenRawDPS = hp5BreakEvenPostArmorDPS / math.max(0.05, 1 - effectiveDR63)
     local block1PctHP5 = (canBlock and blockValue > 0) and (blockValue * 0.025) or 0
@@ -1487,8 +1588,13 @@ function FeralCalc:GetMitigationStats()
         physicalEHP60 = physicalEHP60,
         avoidanceEHP = avoidanceEHP,
         gearHP5 = gearHP5,
+        gearOnlyHP5 = gearOnlyHP5,
+        buffHP5 = buffHP5,
+        totalHP5 = totalHP5,
         gearHPS = gearHPS,
         gearHP5Sources = gearHP5Sources,
+        lifeTapMult = lifeTapMult,
+        lifeTapMP5 = lifeTapMP5,
         hp5BreakEvenPostArmorDPS = hp5BreakEvenPostArmorDPS,
         hp5BreakEvenNetDTPS = hp5BreakEvenNetDTPS,
         hp5BreakEvenRawDPS = hp5BreakEvenRawDPS,
@@ -3622,8 +3728,12 @@ function FeralCalc:DumpDebugInfo()
         stats.totalDefense, stats.baseDefense, stats.armorDefense, stats.dodgePct, stats.parryPct, stats.blockPct, stats.bossMissPct, stats.combatTablePct
     ))
     self:Print(string.format(
-        "HP5: %d (%.1f HPS) | 1%% Dodge Break-Even: %.0f post-armor DPS",
-        math.floor((stats.gearHP5 or 0) + 0.5), stats.gearHPS or 0, stats.hp5BreakEvenPostArmorDPS or 0
+        "HP5: %d (Gear=%d, Buff=%d, %.1f HPS) | 1%% Dodge Break-Even: %.0f post-armor DPS",
+        math.floor((stats.totalHP5 or stats.gearHP5 or 0) + 0.5),
+        math.floor((stats.gearOnlyHP5 or 0) + 0.5),
+        math.floor((stats.buffHP5 or 0) + 0.5),
+        stats.gearHPS or 0,
+        stats.hp5BreakEvenPostArmorDPS or 0
     ))
 
     self:Print("--- Discovered Talents ---")

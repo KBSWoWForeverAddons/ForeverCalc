@@ -248,6 +248,7 @@ function FeralCalc:CreateCharacterPane()
             table.insert(currentSection.rows, row)
         end
         yOffset = yOffset - 18
+        return row
     end
 
     -- =========================================================================
@@ -294,19 +295,23 @@ function FeralCalc:CreateCharacterPane()
     end)
 
     AddStatRow("hp5", "Health per 5:", "Health Regen (HP5) vs Avoidance", function(tt, s)
-        local hp5 = math.floor((s.gearHP5 or 0) + 0.5)
-        tt:AddDoubleLine("Equipped Health Regen:", string.format("%d HP5 (%.1f HPS)", hp5, s.gearHPS or 0), 1, 1, 1, 0, 1, 0)
+        local hp5 = math.floor((s.totalHP5 or s.gearHP5 or 0) + 0.5)
+        tt:AddDoubleLine("Passive Health Regen:", string.format("%d HP5 (%.1f HPS)", hp5, s.gearHPS or 0), 1, 1, 1, 0, 1, 0)
         if type(s.gearHP5Sources) == "table" and #s.gearHP5Sources > 0 then
             for _, src in ipairs(s.gearHP5Sources) do
                 tt:AddDoubleLine("  " .. tostring(src.name) .. ":", string.format("+%d HP5", math.floor((src.hp5 or 0) + 0.5)), 0.8, 0.8, 0.8, 0.6, 1, 0.6)
             end
         end
+        if s.classFile == "WARLOCK" and hp5 > 0 then
+            tt:AddDoubleLine("Life Tap Equivalent:", string.format("+%.1f MP5 (%.0f%%)", s.lifeTapMP5 or 0, (s.lifeTapMult or 1) * 100), 1, 1, 1, 0.4, 0.8, 1)
+        end
         tt:AddLine(" ")
-        tt:AddLine(s.canParry and "1% Dodge / Parry vs HP5:" or "1% Dodge vs HP5:", 1, 0.82, 0)
+        local avoidLabel = s.canParry and "Avoid" or "Dodge"
+        tt:AddLine(s.canParry and "1% Dodge / Parry vs HP5 (Enemy Dmg Taken):" or "1% Dodge vs HP5 (Enemy Dmg Taken):", 1, 0.82, 0)
         if hp5 > 0 then
             tt:AddDoubleLine(
-                string.format("1%% %s beats %d HP5 above:", s.canParry and "Avoid" or "Dodge", hp5),
-                string.format("%.0f DPS (post-armor)", s.hp5BreakEvenPostArmorDPS or 0),
+                string.format("1%% %s beats %d HP5 above:", avoidLabel, hp5),
+                string.format("%.0f DPS (after armor)", s.hp5BreakEvenPostArmorDPS or 0),
                 1, 1, 1, 0, 1, 0
             )
             tt:AddDoubleLine(
@@ -315,12 +320,24 @@ function FeralCalc:CreateCharacterPane()
                 0.8, 0.8, 0.8, 0.8, 0.9, 1
             )
         end
-        local soloDPS = s.refSoloDPS or 100
-        local dungeonDPS = s.refDungeonDPS or 250
-        local raidDPS = s.refRaidDPS or 600
-        tt:AddDoubleLine(string.format("vs %d DPS (Solo/Light):", soloDPS), string.format("1%% = %.1f HP5", soloDPS * 0.05), 1, 1, 1, 0.9, 0.9, 0.9)
-        tt:AddDoubleLine(string.format("vs %d DPS (Dungeon):", dungeonDPS), string.format("1%% = %.1f HP5", dungeonDPS * 0.05), 1, 1, 1, 1, 0.82, 0)
-        tt:AddDoubleLine(string.format("vs %d DPS (Raid Boss):", raidDPS), string.format("1%% = %.1f HP5", raidDPS * 0.05), 1, 1, 1, 1, 0.5, 0.2)
+        local function AddTierLine(tierLabel, dps)
+            local eq = dps * 0.05
+            local verdict = ""
+            local r, g, b = 0.9, 0.9, 0.9
+            if hp5 > 0 then
+                if hp5 >= eq then
+                    verdict = " (HP5 wins)"
+                    r, g, b = 0.4, 1.0, 0.4
+                else
+                    verdict = string.format(" (%s wins)", avoidLabel)
+                    r, g, b = 1.0, 0.65, 0.25
+                end
+            end
+            tt:AddDoubleLine(string.format("  %s (%d DPS taken):", tierLabel, dps), string.format("1%% = %.1f HP5%s", eq, verdict), 1, 1, 1, r, g, b)
+        end
+        AddTierLine("Solo", s.refSoloDPS or 100)
+        AddTierLine("Dungeon", s.refDungeonDPS or 250)
+        AddTierLine("Raid Boss", s.refRaidDPS or 600)
         if s.canParry then
             tt:AddLine("Parry matches Dodge mitigation + grants Parry-Haste (extra TPS).", 0.6, 0.9, 1.0, true)
         end
@@ -587,6 +604,24 @@ function FeralCalc:CreateCharacterPane()
         end
     end)
 
+    local wlHp5Row = AddStatRow("warlockHp5", "Health / Life Tap:", "Warlock Health Regen & Life Tap", function(tt, s)
+        local hp5 = math.floor((s.totalHP5 or s.gearHP5 or 0) + 0.5)
+        local t = s.talents or {}
+        tt:AddDoubleLine("Passive Health Regen:", string.format("%d HP5 (%.1f HPS)", hp5, s.gearHPS or 0), 1, 1, 1, 0, 1, 0)
+        if type(s.gearHP5Sources) == "table" and #s.gearHP5Sources > 0 then
+            for _, src in ipairs(s.gearHP5Sources) do
+                tt:AddDoubleLine("  " .. tostring(src.name) .. ":", string.format("+%d HP5", math.floor((src.hp5 or 0) + 0.5)), 0.8, 0.8, 0.8, 0.6, 1, 0.6)
+            end
+        end
+        tt:AddLine(" ")
+        tt:AddLine("Life Tap Sustainability:", 1, 0.82, 0)
+        tt:AddDoubleLine("Life Tap Ratio:", string.format("%.0f%% (Imp. Life Tap %d/2)", (s.lifeTapMult or 1) * 100, t.impLifeTap or 0), 1, 1, 1, 1, 1, 1)
+        tt:AddDoubleLine("Guaranteed Tap Mana:", string.format("+%.1f MP5", s.lifeTapMP5 or 0), 1, 1, 1, 0.4, 0.8, 1)
+        tt:AddDoubleLine("Equiv. Mana per Min:", string.format("+%.0f Mana/min", (s.lifeTapMP5 or 0) * 12), 1, 1, 1, 0.6, 0.85, 1)
+        tt:AddLine("Includes equipped HP5 gear and active buffs (Demon Armor, Demon Skin, Troll's Blood); excludes temporary HoTs.", 0.75, 0.75, 0.75, true)
+    end)
+    wlHp5Row.onlyClass = "WARLOCK"
+
     -- =========================================================================
     -- SECTION 4: HEALING & MANA (Default minimized; shown for healer classes)
     -- =========================================================================
@@ -708,7 +743,8 @@ function FeralCalc:LayoutCharacterPane()
             yOffset = yOffset - 20
 
             for _, row in ipairs(sec.rows) do
-                if isCollapsed then
+                local hiddenByClass = row.onlyClass and stats and (stats.classFile ~= row.onlyClass)
+                if isCollapsed or hiddenByClass then
                     row:Hide()
                 else
                     row:ClearAllPoints()
@@ -1688,6 +1724,14 @@ function FeralCalc:UpdateCharacterPane()
             rows.hitCap:SetText(string.format("|cFF00FF00CAPPED (%.1f%%+)|r", spBossCap))
         else
             rows.hitCap:SetText(string.format("|cFFFF8040%.1f%% Hit needed|r", s.spellHitNeededBoss or spBossCap))
+        end
+        if rows.warlockHp5 and s.classFile == "WARLOCK" then
+            local hp5 = math.floor((s.totalHP5 or s.gearHP5 or 0) + 0.5)
+            if hp5 > 0 then
+                rows.warlockHp5:SetText(string.format("|cFF00FF00%d HP5|r |cFF66CCFF(%.1f MP5)|r", hp5, s.lifeTapMP5 or 0))
+            else
+                rows.warlockHp5:SetText("|cFF8888880 HP5 (0.0 MP5)|r")
+            end
         end
     elseif s.classFile == "HUNTER" then
         if self.characterPane.offenseHeader then

@@ -72,6 +72,7 @@ FeralCalc.TrackedTalentNames = {
     ["Improved Voidwalker"]     = "impVoidwalker",     -- Warlock Demo: +10%/20%/30% Torment & Suffering
     ["Improved Firebolt"]       = "impFirebolt",       -- Warlock Destro: -0.25s/-0.5s Firebolt cast time
     ["Improved Lash of Pain"]   = "impLashOfPain",     -- Warlock Destro: -3s/-6s Lash of Pain CD
+    ["Improved Life Tap"]       = "impLifeTap",        -- Warlock Affl: +10%/20% mana gained from Life Tap
 
     -- Healer Talents (Priest, Paladin, Druid, Shaman)
     ["Meditation"]              = "meditation",        -- Priest Disc: +5%/10%/15% Spirit mana regen while casting
