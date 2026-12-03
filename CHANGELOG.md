@@ -1,5 +1,10 @@
 # Changelog
 
+## [v1.6.1] - 2026-12-03
+
+### Fixed
+- **Shadow Focus Spell Hit (WoW: Forever)**: Fixed Priest *Shadow Focus* showing `+10.0%` (`+2%/rank`) instead of `+5.0%` (`+1%/rank`) under **From School Talents** on WoW: Forever clients, while keeping `+2%/rank` (`+10.0%` at 5/5) on Classic Era.
+
 ## [v1.6.0] - 2026-12-02
 
 ### Added
