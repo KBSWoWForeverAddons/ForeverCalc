@@ -63,7 +63,7 @@ FeralCalc.TrackedTalentNames = {
     ["Elemental Precision"]     = "elementalPrecision",-- +2%/4%/6% Frost/Fire/Ele Spell Hit (Mage/Shaman)
     ["Arcane Focus"]            = "arcaneFocus",       -- +2%/4%/6%/8%/10% Arcane Spell Hit (Mage)
     ["Suppression"]             = "suppression",       -- +2%/4%/6%/8%/10% Affliction Spell Hit (Warlock)
-    ["Shadow Focus"]            = "shadowFocus",       -- +2%/4%/6%/8%/10% Shadow Spell Hit (Priest)
+    ["Shadow Focus"]            = "shadowFocus",       -- +1%..5% (WoW: Forever) / +2%..10% (Classic Era) Shadow Spell Hit (Priest)
     ["Balance of Power"]        = "balanceOfPower",    -- +2%/4% Spell Hit (Druid)
 
     -- Hunter & Warlock Pet Threat Talents

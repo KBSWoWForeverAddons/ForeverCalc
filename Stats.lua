@@ -1422,11 +1422,13 @@ function FeralCalc:GetMitigationStats()
     end
     -- School-specific spell hit talents are not included in GetSpellHitModifier();
     -- universal talents (Nature's Reach, Nature's Guidance, Balance of Power, Precision) already are.
+    -- WoW: Forever Shadow Focus grants +1%/rank (+5% at 5/5), vs Classic Era's +2%/rank (+10% at 5/5).
+    local shadowFocusPerRank = isForever and 1.0 or 2.0
     local schoolSpellHit = math.max(
         (talents.elementalPrecision or 0) * 2.0,
         (talents.arcaneFocus or 0) * 2.0,
         (talents.suppression or 0) * 2.0,
-        (talents.shadowFocus or 0) * 2.0
+        (talents.shadowFocus or 0) * shadowFocusPerRank
     )
     local talentSpellHit = schoolSpellHit
     local spellHitPct = spellHitMod + spellHitRating + schoolSpellHit
