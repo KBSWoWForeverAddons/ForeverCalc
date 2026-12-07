@@ -1,5 +1,18 @@
 # Changelog
 
+## [v1.7.0] - 2026-12-07
+
+### Added
+- **Paladin Spell Power & Improved Righteous Fury Row:** Added a Paladin-only **Spell Power** row on the Character Sheet showing Holy Spell Power (with General vs. Holy-Only breakdown), active Righteous Fury multiplier, sustained Holy DPS scaling across Seal, Judgement, Consecration, Holy Shield, Seal of Command, and Direct Holy spells, plus a full `0/3`–`3/3` **Improved Righteous Fury** TPS comparison table and per-rank TPS gain.
+- **WoW: Forever Combat Rating Conversion:** Added level-scaled combat rating conversion (`ConvertCombatRatingToBonus`) for Defense, Dodge, Parry, Block, Melee/Ranged/Spell Hit, and Melee/Ranged/Spell Crit ratings across gear tooltips and Character Sheet defense fallback.
+- **Spell Hit Gear Comparison Line:** Item upgrade tooltips now parse and display **Spell Hit** deltas (both flat `%` and Spell Hit Rating) alongside physical Hit, Crit, Dodge, Parry, Block, and Defense.
+
+### Changed
+- **Improved Gear Tooltip Stat Parsing:** Item tooltip scanning now strips color codes, skips Set/Use/Chance-on-hit proc lines, supports `TooltipDataProcessor` `tooltipData.lines` fallback, and combines flat `%` and combat rating secondary stats cleanly for both inspected and equipped gear (including 2H vs. 1H+Off-Hand comparisons).
+
+### Fixed
+- **Righteous Fury & Holy Shield Threat Scaling:** Updated Improved Righteous Fury math to use exact `1 + rank/6` scaling with accurate base Righteous Fury percents on WoW: Forever vs. Classic Era, and included Holy Shield's `1.20x` base threat modifier in Paladin Spell Power gear threat comparisons.
+
 ## [v1.6.1] - 2026-12-03
 
 ### Fixed
