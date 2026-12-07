@@ -492,6 +492,109 @@ function FeralCalc:CreateCharacterPane()
         end
     end)
 
+    local palSpRow = AddStatRow("paladinSpellPower", "Spell Power:", "Paladin Spell Power & Holy Threat", function(tt, s)
+        local p = s and s.paladinSP
+        if not p then return end
+
+        tt:AddDoubleLine("Holy Spell Power:", string.format("+%d", p.holySP or 0), 1, 1, 1, 0, 0.8, 1)
+        if (p.holyOnlySP or 0) > 0 then
+            tt:AddDoubleLine("  General / Holy-Only:", string.format("+%d / +%d", p.generalSP or 0, p.holyOnlySP or 0), 0.8, 0.8, 0.8, 0.7, 0.9, 1)
+        end
+        if p.hasRF then
+            tt:AddDoubleLine("Righteous Fury:", string.format("Active (%.2fx Holy)", p.activeRfHolyMult or 1.0), 1, 1, 1, 0, 1, 0)
+        else
+            tt:AddDoubleLine("Righteous Fury:", "Inactive (1.00x base)", 1, 1, 1, 0.65, 0.65, 0.65)
+        end
+        local impTalentPct = ({ [0] = 0, [1] = 16, [2] = 33, [3] = 50 })[p.impRFRank or 0] or 0
+        tt:AddDoubleLine("Improved Righteous Fury:", string.format("%d/3 (+%d%% Holy RF)", p.impRFRank or 0, impTalentPct), 1, 1, 1, 1, 0.82, 0)
+
+        tt:AddLine(" ")
+        local useLive = (p.holySP or 0) > 0
+        local refSP = useLive and p.holySP or 100
+        tt:AddLine(useLive and string.format("Holy Damage from +%d SP:", p.holySP) or "Holy Damage Scaling (per 100 SP):", 1, 0.82, 0)
+
+        local sorSuffix = ((s.talents and s.talents.impSoR or 0) > 0) and " [Imp SoR]" or ""
+        tt:AddDoubleLine(
+            "  Seal (SoR / SoF):" .. sorSuffix,
+            string.format("+%.1f / hit (+%.1f DPS)", refSP * (p.sealSpPerHit or 0.10), refSP * (p.sealSpDPS or 0.05)),
+            1, 1, 1, 1, 1, 1
+        )
+        tt:AddDoubleLine(
+            "  Judgement (10s):",
+            string.format("+%.1f / cast (+%.1f DPS)", refSP * (p.judgeSpPerCast or 0.50), refSP * (p.judgeSpDPS or 0.05)),
+            1, 1, 1, 1, 1, 1
+        )
+        if p.hasConsecration then
+            local c1 = refSP * (p.consecSpTotal or 0.33)
+            tt:AddDoubleLine("  Consecration (8s):", string.format("+%.1f (1T) / +%.1f (3T)", c1, c1 * 3), 1, 1, 1, 1, 0.9, 0.5)
+        end
+        if p.hasHolyShield then
+            tt:AddDoubleLine(
+                "  Holy Shield (4x):",
+                string.format("+%.1f / blk (+%.1f total)", refSP * (p.holyShieldSpPerBlock or 0.05), refSP * (p.holyShieldSpTotal or 0.20)),
+                1, 1, 1, 1, 0.9, 0.5
+            )
+        end
+        if p.hasSealOfCommand then
+            tt:AddDoubleLine("  Seal of Command:", string.format("+%.1f / proc (J: +%.1f)", refSP * 0.20, refSP * 0.43), 1, 1, 1, 0.9, 0.9, 0.9)
+        end
+        if p.hasHolyNuke then
+            tt:AddDoubleLine("  Direct Holy (43% SP):", string.format("+%.1f / cast", refSP * 0.43), 1, 1, 1, 0.9, 0.9, 0.9)
+        end
+        if useLive then
+            tt:AddDoubleLine("  Sustained SP Holy DPS:", string.format("+%.1f DPS (+%.1f / 100 SP)", p.holyDPS or 0, (p.spToHolyDPS or 0) * 100), 1, 1, 1, 0, 1, 0)
+        else
+            tt:AddDoubleLine("  Sustained SP Holy DPS:", string.format("+%.1f DPS / 100 SP", (p.spToHolyDPS or 0) * 100), 1, 1, 1, 0, 1, 0)
+        end
+
+        tt:AddLine(" ")
+        tt:AddLine(useLive and string.format("Additional Threat from +%d SP (Imp. RF):", p.holySP) or "Additional Threat per 100 SP (Imp. RF):", 1, 0.82, 0)
+
+        local noRfTPS = useLive and (p.baseHolyTPS or 0) or (100 * (p.spToBaseHolyTPS or 0))
+        local noRfPrefix = (not p.hasRF) and "> " or "  "
+        local nrR, nrG, nrB = (not p.hasRF) and 0 or 0.85, (not p.hasRF) and 1 or 0.85, (not p.hasRF) and 0 or 0.85
+        tt:AddDoubleLine(noRfPrefix .. "No RF (1.00x):", string.format("+%.1f TPS", noRfTPS), nrR, nrG, nrB, nrR, nrG, nrB)
+
+        for r = 0, 3 do
+            local row = p.rfRanks and p.rfRanks[r]
+            if row then
+                local isCurrent = (p.impRFRank == r)
+                local prefix = isCurrent and "> " or "  "
+                local lr, lg, lb, vr, vg, vb
+                if isCurrent and p.hasRF then
+                    lr, lg, lb = 0, 1, 0
+                    vr, vg, vb = 0, 1, 0
+                elseif isCurrent then
+                    lr, lg, lb = 1, 0.82, 0
+                    vr, vg, vb = 1, 0.82, 0
+                else
+                    lr, lg, lb = 1, 1, 1
+                    vr, vg, vb = 1, 0.65, 0.25
+                end
+                local tpsVal = useLive and (row.tps or 0) or (row.tpsPer100 or 0)
+                local bonusVal = useLive and (row.bonusTps or 0) or (row.bonusTpsPer100 or 0)
+                tt:AddDoubleLine(
+                    string.format("%s%d/3 Imp. RF (%.2fx):", prefix, r, row.rfHolyMult or 1.0),
+                    string.format("+%.1f TPS (+%.1f RF)", tpsVal, bonusVal),
+                    lr, lg, lb, vr, vg, vb
+                )
+            end
+        end
+
+        tt:AddDoubleLine(
+            string.format("Per Imp. RF Point (+%.2fx):", p.multPerRank or 0),
+            useLive and string.format("+%.1f TPS (+%.1f / 100 SP)", p.tpsPerImpRFRank or 0, p.tpsPerImpRFRankPer100 or 0)
+                or string.format("+%.1f TPS / 100 SP", p.tpsPerImpRFRankPer100 or 0),
+            0.85, 0.85, 0.85, 0.4, 0.8, 1
+        )
+
+        local rotParts = { "Seal", "Judgement" }
+        if p.hasConsecration then table.insert(rotParts, "Consecration") end
+        if p.hasHolyShield then table.insert(rotParts, "Holy Shield") end
+        tt:AddLine("Sustained DPS/TPS uses " .. table.concat(rotParts, " + ") .. ". Holy damage ignores boss armor.", 0.7, 0.7, 0.7, true)
+    end)
+    palSpRow.onlyClass = "PALADIN"
+
     AddStatRow("critChance", "Melee Crit Chance:", "Critical Strike Chance", function(tt, s)
         tt:AddDoubleLine("Melee Crit:", string.format("%.2f%%", s.meleeCritPct), 1, 1, 1, 1, 1, 1)
         if s.classFile == "HUNTER" then
@@ -1767,6 +1870,23 @@ function FeralCalc:UpdateCharacterPane()
 
         rows.weaponDmg:SetText(string.format("|cFFFFFFFF%d - %d|r |cFFAAAAAA(%.1fs)|r", math.floor(s.lowDmg + 0.5), math.floor(s.hiDmg + 0.5), s.mainSpeed))
         rows.attackPower:SetText("|cFFFFFFFF" .. FormatNumber(s.totalAP) .. "|r")
+        if rows.paladinSpellPower and s.classFile == "PALADIN" then
+            local p = s.paladinSP
+            local sp = (p and p.holySP) or s.holySpellPower or 0
+            if sp > 0 then
+                if p and p.hasRF then
+                    rows.paladinSpellPower:SetText(string.format("|cFF00CCFF+%s|r |cFFFF8040(+%.1f TPS)|r", FormatNumber(sp), p.activeHolyTPS or 0))
+                else
+                    rows.paladinSpellPower:SetText(string.format("|cFF00CCFF+%s|r |cFFAAAAAA(+%.1f DPS)|r", FormatNumber(sp), (p and p.holyDPS) or 0))
+                end
+            else
+                if p and p.hasRF then
+                    rows.paladinSpellPower:SetText("|cFF888888+0 (+0.0 TPS)|r")
+                else
+                    rows.paladinSpellPower:SetText("|cFF888888+0 (+0.0 DPS)|r")
+                end
+            end
+        end
         rows.critChance:SetText(string.format("|cFFFFFFFF%.2f%%|r", s.meleeCritPct))
         rows.hitChance:SetText(string.format("|cFFFFFFFF+%.1f%%|r", s.meleeHitPct))
         if s.isHitCappedBoss then

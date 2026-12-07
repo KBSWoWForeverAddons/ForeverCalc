@@ -480,130 +480,325 @@ local function GetItemTooltipScanner()
     return scanTooltip
 end
 
-local function ParseTooltipLinesForGear(tt, info)
-    if not tt or not tt.GetName then return end
-    local ttName = tt:GetName()
-    local numLines = tt:NumLines() or 0
-    for i = 2, numLines do
-        local leftFS = _G[ttName .. "TextLeft" .. i]
-        local rightFS = _G[ttName .. "TextRight" .. i]
-        local leftText = leftFS and SafeText(leftFS:GetText())
-        local rightText = rightFS and SafeText(rightFS:GetText())
+local function StripColorCodes(txt)
+    if type(txt) ~= "string" then return nil end
+    local cleaned = txt:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    cleaned = cleaned:match("^%s*(.-)%s*$")
+    return cleaned
+end
 
-        if leftText then
+local function ClassifyStatLine(low)
+    if not low or low == "" then return nil end
+    if low:find("^foreverstats:") or low:find("^forevercalc:") then
+        return "break"
+    end
+    if low:match("^%(%d+%)%s*set:") or low:match("^set:")
+        or low:match("^use:") or low:match("^chance on ")
+        or low:find("chance on hit:", 1, true)
+        or low:find("chance on melee", 1, true)
+        or low:find("chance on spell", 1, true)
+        or low:find("for %d+%s*sec")
+        or low:find("over %d+%s*sec") then
+        return "skip"
+    end
+    return nil
+end
+
+local function ConvertRating(crIndex, val, playerLevel)
+    if not val or val == 0 then return 0 end
+    if FeralCalc and FeralCalc.ConvertCombatRatingToBonus then
+        return FeralCalc:ConvertCombatRatingToBonus(crIndex, val, playerLevel)
+    end
+    return val
+end
+
+local function ParseStatLineText(cleanLeft, cleanRight, info, parsedSecondary, playerLevel)
+    if cleanLeft and cleanLeft ~= "" then
+        local low = cleanLeft:lower()
+        local action = ClassifyStatLine(low)
+        if action == "break" then
+            return false
+        end
+
+        if action ~= "skip" then
             if info.dps == 0 then
-                local dpsStr = leftText:match("%(%s*([%d%.]+)%s+[Dd]amage [Pp]er [Ss]econd%)")
+                local dpsStr = cleanLeft:match("%(%s*([%d%.]+)%s+[Dd]amage [Pp]er [Ss]econd%)")
                 if dpsStr then info.dps = tonumber(dpsStr) or 0 end
             end
             if info.minDmg == 0 then
-                local lo, hi = leftText:match("(%d+)%s*%-%s*(%d+)%s+[Dd]amage")
+                local lo, hi = cleanLeft:match("(%d+)%s*%-%s*(%d+)%s+[Dd]amage")
                 if lo and hi then
                     info.minDmg = tonumber(lo) or 0
                     info.maxDmg = tonumber(hi) or 0
                 end
             end
             if info.armor == 0 then
-                local arm = leftText:match("^(%d+)%s+[Aa]rmor$")
-                    or leftText:match("^%+(%d+)%s+[Aa]rmor$")
+                local arm = cleanLeft:match("^(%d+)%s+[Aa]rmor$")
+                    or cleanLeft:match("^%+(%d+)%s+[Aa]rmor$")
                 if arm then info.armor = tonumber(arm) or 0 end
             end
             if info.equipAP == 0 then
-                local apStr = leftText:match("[Ee]quip:.-%+(%d+)%s+[Aa]ttack [Pp]ower")
-                    or leftText:match("[Ee]quip:.-(%d+)%s+[Aa]ttack [Pp]ower")
+                local apStr = cleanLeft:match("[Ee]quip:.-%+(%d+)%s+[Aa]ttack [Pp]ower")
+                    or cleanLeft:match("[Ee]quip:.-(%d+)%s+[Aa]ttack [Pp]ower")
                 if apStr then info.equipAP = tonumber(apStr) or 0 end
             end
             if info.str == 0 then
-                local s = leftText:match("^%+(%d+)%s+[Ss]trength")
+                local s = cleanLeft:match("^%+(%d+)%s+[Ss]trength")
                 if s then info.str = tonumber(s) or 0 end
             end
             if info.agi == 0 then
-                local a = leftText:match("^%+(%d+)%s+[Aa]gility")
+                local a = cleanLeft:match("^%+(%d+)%s+[Aa]gility")
                 if a then info.agi = tonumber(a) or 0 end
             end
             if info.sta == 0 then
-                local st = leftText:match("^%+(%d+)%s+[Ss]tamina")
+                local st = cleanLeft:match("^%+(%d+)%s+[Ss]tamina")
                 if st then info.sta = tonumber(st) or 0 end
             end
             if info.int == 0 then
-                local iv = leftText:match("^%+(%d+)%s+[Ii]ntellect")
+                local iv = cleanLeft:match("^%+(%d+)%s+[Ii]ntellect")
                 if iv then info.int = tonumber(iv) or 0 end
             end
             if info.spi == 0 then
-                local spv = leftText:match("^%+(%d+)%s+[Ss]pirit")
+                local spv = cleanLeft:match("^%+(%d+)%s+[Ss]pirit")
                 if spv then info.spi = tonumber(spv) or 0 end
             end
-            if info.critPct == 0 then
-                local c = leftText:match("chance to get a critical strike by ([%d%.]+)%%")
-                    or leftText:match("melee critical strike by ([%d%.]+)%%")
-                if c then info.critPct = tonumber(c) or 0 end
+
+            -- Crit (universal %, spell %, physical %, then ratings)
+            local allCrit = low:match("critical strike with all .-by ([%d%.]+)%%")
+                or low:match("critical strike with melee.-and spell.-by ([%d%.]+)%%")
+            if allCrit then
+                local v = tonumber(allCrit) or 0
+                parsedSecondary.critPct = parsedSecondary.critPct + v
+                parsedSecondary.spellCritPct = parsedSecondary.spellCritPct + v
+            else
+                local sc = low:match("critical strike with spells by ([%d%.]+)%%")
+                    or low:match("spell critical strike by ([%d%.]+)%%")
+                    or low:match("spell critical strike chance by ([%d%.]+)%%")
+                    or low:match("spell critical strike rating by %d+%s*%(([%d%.]+)%%")
+                    or low:match("^%+([%d%.]+)%%%s+spell crit")
+                if sc then
+                    parsedSecondary.spellCritPct = parsedSecondary.spellCritPct + (tonumber(sc) or 0)
+                else
+                    local c = low:match("chance to get a critical strike by ([%d%.]+)%%")
+                        or low:match("melee critical strike by ([%d%.]+)%%")
+                        or low:match("ranged critical strike by ([%d%.]+)%%")
+                        or low:match("critical strike chance by ([%d%.]+)%%")
+                        or low:match("critical strike rating by %d+%s*%(([%d%.]+)%%")
+                        or low:match("^%+([%d%.]+)%%%s+critical strike")
+                        or low:match("^%+([%d%.]+)%%%s+crit")
+                    if c then
+                        parsedSecondary.critPct = parsedSecondary.critPct + (tonumber(c) or 0)
+                    else
+                        local scr = low:match("spell critical strike rating by (%d+)")
+                            or low:match("^%+(%d+)%s+spell critical strike rating")
+                        if scr then
+                            parsedSecondary.spellCritPct = parsedSecondary.spellCritPct
+                                + ConvertRating(CR_CRIT_SPELL or 11, tonumber(scr) or 0, playerLevel)
+                        else
+                            local cr = low:match("critical strike rating by (%d+)")
+                                or low:match("^%+(%d+)%s+critical strike rating")
+                                or low:match("^%+(%d+)%s+crit rating")
+                            if cr then
+                                parsedSecondary.critPct = parsedSecondary.critPct
+                                    + ConvertRating(CR_CRIT_MELEE or 9, tonumber(cr) or 0, playerLevel)
+                            end
+                        end
+                    end
+                end
             end
-            if info.spellCritPct == 0 then
-                local sc = leftText:match("critical strike with spells by ([%d%.]+)%%")
-                    or leftText:match("spell critical strike by ([%d%.]+)%%")
-                if sc then info.spellCritPct = tonumber(sc) or 0 end
+
+            -- Dodge (% then rating)
+            local d = low:match("dodge an attack by ([%d%.]+)%%")
+                or low:match("dodge chance by ([%d%.]+)%%")
+                or low:match("dodge rating by %d+%s*%(([%d%.]+)%%")
+                or low:match("^%+([%d%.]+)%%%s+dodge")
+            if d then
+                parsedSecondary.dodgePct = parsedSecondary.dodgePct + (tonumber(d) or 0)
+            else
+                local dr = low:match("dodge rating by (%d+)")
+                    or low:match("^%+(%d+)%s+dodge rating")
+                if dr then
+                    parsedSecondary.dodgePct = parsedSecondary.dodgePct
+                        + ConvertRating(CR_DODGE or 3, tonumber(dr) or 0, playerLevel)
+                end
             end
-            if info.dodgePct == 0 then
-                local d = leftText:match("dodge an attack by ([%d%.]+)%%")
-                if d then info.dodgePct = tonumber(d) or 0 end
+
+            -- Parry (% then rating)
+            local p = low:match("parry an attack by ([%d%.]+)%%")
+                or low:match("parry chance by ([%d%.]+)%%")
+                or low:match("parry rating by %d+%s*%(([%d%.]+)%%")
+                or low:match("^%+([%d%.]+)%%%s+parry")
+            if p then
+                parsedSecondary.parryPct = parsedSecondary.parryPct + (tonumber(p) or 0)
+            else
+                local pr = low:match("parry rating by (%d+)")
+                    or low:match("^%+(%d+)%s+parry rating")
+                if pr then
+                    parsedSecondary.parryPct = parsedSecondary.parryPct
+                        + ConvertRating(CR_PARRY or 4, tonumber(pr) or 0, playerLevel)
+                end
             end
-            if info.parryPct == 0 then
-                local p = leftText:match("parry an attack by ([%d%.]+)%%")
-                if p then info.parryPct = tonumber(p) or 0 end
+
+            -- Block (% then rating)
+            local b = low:match("block attacks with a shield by ([%d%.]+)%%")
+                or low:match("block chance by ([%d%.]+)%%")
+                or low:match("block rating by %d+%s*%(([%d%.]+)%%")
+                or low:match("^%+([%d%.]+)%%%s+block")
+            if b then
+                parsedSecondary.blockPct = parsedSecondary.blockPct + (tonumber(b) or 0)
+            else
+                local br = low:match("block rating by (%d+)")
+                    or low:match("^%+(%d+)%s+block rating")
+                if br then
+                    parsedSecondary.blockPct = parsedSecondary.blockPct
+                        + ConvertRating(CR_BLOCK or 5, tonumber(br) or 0, playerLevel)
+                end
             end
-            if info.blockPct == 0 then
-                local b = leftText:match("block attacks with a shield by ([%d%.]+)%%")
-                if b then info.blockPct = tonumber(b) or 0 end
+
+            -- Hit (universal %, spell %, physical/general %, then ratings)
+            local allHit = low:match("chance to hit with all .-by ([%d%.]+)%%")
+                or low:match("chance to hit with melee.-and spell.-by ([%d%.]+)%%")
+            if allHit then
+                local v = tonumber(allHit) or 0
+                parsedSecondary.hitPct = parsedSecondary.hitPct + v
+                parsedSecondary.spellHitPct = parsedSecondary.spellHitPct + v
+            else
+                local sh = low:match("chance to hit with spells by ([%d%.]+)%%")
+                    or low:match("spell hit chance by ([%d%.]+)%%")
+                    or low:match("spell hit rating by %d+%s*%(([%d%.]+)%%")
+                    or low:match("^%+([%d%.]+)%%%s+spell hit")
+                    or low:match("^spell hit%s*%+([%d%.]+)%%")
+                if sh then
+                    parsedSecondary.spellHitPct = parsedSecondary.spellHitPct + (tonumber(sh) or 0)
+                else
+                    local h = low:match("chance to hit by ([%d%.]+)%%")
+                        or low:match("chance to hit with melee.-by ([%d%.]+)%%")
+                        or low:match("chance to hit with ranged.-by ([%d%.]+)%%")
+                        or low:match("hit chance by ([%d%.]+)%%")
+                        or low:match("hit rating by %d+%s*%(([%d%.]+)%%")
+                        or low:match("^%+([%d%.]+)%%%s+hit")
+                        or low:match("^%+([%d%.]+)%%%s+melee hit")
+                        or low:match("^%+([%d%.]+)%%%s+ranged hit")
+                        or low:match("^hit%s*%+([%d%.]+)%%")
+                        or low:match("scope%s*%(%+([%d%.]+)%%%s+hit%)")
+                    if h then
+                        parsedSecondary.hitPct = parsedSecondary.hitPct + (tonumber(h) or 0)
+                    else
+                        local shr = low:match("spell hit rating by (%d+)")
+                            or low:match("^%+(%d+)%s+spell hit rating")
+                        if shr then
+                            parsedSecondary.spellHitPct = parsedSecondary.spellHitPct
+                                + ConvertRating(CR_HIT_SPELL or 8, tonumber(shr) or 0, playerLevel)
+                        else
+                            local rhr = low:match("ranged hit rating by (%d+)")
+                                or low:match("^%+(%d+)%s+ranged hit rating")
+                            if rhr then
+                                parsedSecondary.hitPct = parsedSecondary.hitPct
+                                    + ConvertRating(CR_HIT_RANGED or 7, tonumber(rhr) or 0, playerLevel)
+                            else
+                                local mhr = low:match("hit rating by (%d+)")
+                                    or low:match("^%+(%d+)%s+melee hit rating")
+                                    or low:match("^%+(%d+)%s+hit rating")
+                                if mhr then
+                                    parsedSecondary.hitPct = parsedSecondary.hitPct
+                                        + ConvertRating(CR_HIT_MELEE or 6, tonumber(mhr) or 0, playerLevel)
+                                end
+                            end
+                        end
+                    end
+                end
             end
-            if info.hitPct == 0 then
-                local h = leftText:match("chance to hit by ([%d%.]+)%%")
-                if h then info.hitPct = tonumber(h) or 0 end
+
+            -- Defense (flat skill first, then rating)
+            local def = low:match("increased defense %+([%d%.]+)")
+                or low:match("defense skill by ([%d%.]+)")
+                or low:match("^%+([%d%.]+)%s+defense$")
+            if def then
+                parsedSecondary.defense = parsedSecondary.defense + (tonumber(def) or 0)
+            else
+                local defR = low:match("defense rating by (%d+)")
+                    or low:match("^%+(%d+)%s+defense rating")
+                if defR then
+                    parsedSecondary.defense = parsedSecondary.defense
+                        + ConvertRating(CR_DEFENSE_SKILL or 2, tonumber(defR) or 0, playerLevel)
+                end
             end
-            if info.defense == 0 then
-                local def = leftText:match("[Ii]ncreased [Dd]efense %+(%d+)")
-                if def then info.defense = tonumber(def) or 0 end
-            end
-            if info.health == 0 and not leftText:lower():find("5%s*sec") then
-                local hp = leftText:match("^%+(%d+)%s+[Hh]ealth")
-                    or leftText:match("[Ee]quip:.-%+(%d+)%s+[Hh]ealth")
+
+            if info.health == 0 and not low:find("5%s*sec") then
+                local hp = cleanLeft:match("^%+(%d+)%s+[Hh]ealth")
+                    or cleanLeft:match("[Ee]quip:.-%+(%d+)%s+[Hh]ealth")
                 if hp then info.health = tonumber(hp) or 0 end
             end
             if info.hp5 == 0 and FeralCalc and FeralCalc.ParseHP5FromText then
-                local h5 = FeralCalc:ParseHP5FromText(leftText)
+                local h5 = FeralCalc:ParseHP5FromText(cleanLeft)
                 if h5 > 0 then info.hp5 = h5 end
             end
             if info.mp5 == 0 and FeralCalc and FeralCalc.ParseMP5FromText then
-                local m5 = FeralCalc:ParseMP5FromText(leftText)
+                local m5 = FeralCalc:ParseMP5FromText(cleanLeft)
                 if m5 > 0 then info.mp5 = m5 end
             end
             if info.healingPower == 0 then
-                local hl = leftText:match("[Ii]ncreases healing done by.-by up to (%d+)")
-                    or leftText:match("healing done by spells and effects by up to (%d+)")
-                    or leftText:match("^%+(%d+)%s+[Hh]ealing")
-                    or leftText:match("[Ee]quip:.-%+(%d+)%s+[Hh]ealing")
+                local hl = cleanLeft:match("[Ii]ncreases healing done by.-by up to (%d+)")
+                    or cleanLeft:match("healing done by spells and effects by up to (%d+)")
+                    or cleanLeft:match("^%+(%d+)%s+[Hh]ealing")
+                    or cleanLeft:match("[Ee]quip:.-%+(%d+)%s+[Hh]ealing")
                 if hl then info.healingPower = tonumber(hl) or 0 end
             end
             if info.spellPower == 0 then
-                local sp = leftText:match("magical spells and effects by up to (%d+)")
-                    or leftText:match("[Ii]ncreases.-spell power by (%d+)")
-                    or leftText:match("^%+(%d+)%s+[Ss]pell [Pp]ower")
-                    or leftText:match("[Ee]quip:.-%+(%d+)%s+[Ss]pell [Pp]ower")
+                local sp = cleanLeft:match("magical spells and effects by up to (%d+)")
+                    or cleanLeft:match("[Ii]ncreases.-spell power by (%d+)")
+                    or cleanLeft:match("^%+(%d+)%s+[Ss]pell [Pp]ower")
+                    or cleanLeft:match("[Ee]quip:.-%+(%d+)%s+[Ss]pell [Pp]ower")
                 if sp then info.spellPower = tonumber(sp) or 0 end
             end
             if info.holySpellPower == 0 then
-                local hsp = leftText:match("[Hh]oly spells and effects by up to (%d+)")
-                    or leftText:match("^%+(%d+)%s+[Hh]oly [Ss]pell [Dd]amage")
+                local hsp = cleanLeft:match("[Hh]oly spells and effects by up to (%d+)")
+                    or cleanLeft:match("^%+(%d+)%s+[Hh]oly [Ss]pell [Dd]amage")
                 if hsp then info.holySpellPower = tonumber(hsp) or 0 end
             end
         end
+    end
 
-        if rightText and info.speed == 0 then
-            local spdStr = rightText:match("[Ss]peed%s+([%d%.]+)")
-            if spdStr then info.speed = tonumber(spdStr) or 0 end
+    if cleanRight and info.speed == 0 then
+        local spdStr = cleanRight:match("[Ss]peed%s+([%d%.]+)")
+        if spdStr then info.speed = tonumber(spdStr) or 0 end
+    end
+    return true
+end
+
+local function ParseTooltipLinesForGear(tt, info, parsedSecondary, playerLevel, tooltipData)
+    if tt and tt.GetName then
+        local ttName = tt:GetName()
+        local numLines = tt:NumLines() or 0
+        if numLines > 0 then
+            for i = 2, numLines do
+                local leftFS = _G[ttName .. "TextLeft" .. i]
+                local rightFS = _G[ttName .. "TextRight" .. i]
+                local leftText = leftFS and StripColorCodes(SafeText(leftFS:GetText()))
+                local rightText = rightFS and StripColorCodes(SafeText(rightFS:GetText()))
+                if not ParseStatLineText(leftText, rightText, info, parsedSecondary, playerLevel) then
+                    return
+                end
+            end
+            return
+        end
+    end
+
+    if type(tooltipData) == "table" and type(tooltipData.lines) == "table" then
+        for i = 2, #tooltipData.lines do
+            local line = tooltipData.lines[i]
+            if type(line) == "table" then
+                local leftText = StripColorCodes(SafeText(line.leftText))
+                local rightText = StripColorCodes(SafeText(line.rightText))
+                if not ParseStatLineText(leftText, rightText, info, parsedSecondary, playerLevel) then
+                    return
+                end
+            end
         end
     end
 end
 
-local function ExtractGearStats(itemLink, visibleTooltip)
+local function ExtractGearStats(itemLink, visibleTooltip, inventorySlot, playerLevel, tooltipData)
     local info = {
         dps = 0,
         speed = 0,
@@ -623,6 +818,7 @@ local function ExtractGearStats(itemLink, visibleTooltip)
         parryPct = 0,
         blockPct = 0,
         hitPct = 0,
+        spellHitPct = 0,
         defense = 0,
         health = 0,
         hp5 = 0,
@@ -652,6 +848,18 @@ local function ExtractGearStats(itemLink, visibleTooltip)
         end
     end
 
+    local apiSecondary = {
+        crit = 0,
+        spellCrit = 0,
+        dodge = 0,
+        parry = 0,
+        block = 0,
+        hit = 0,
+        hitCR = CR_HIT_MELEE or 6,
+        spellHit = 0,
+        defense = 0,
+    }
+
     local getItemStats = (C_Item and type(C_Item.GetItemStats) == "function" and C_Item.GetItemStats)
         or (type(GetItemStats) == "function" and GetItemStats)
     if getItemStats then
@@ -666,13 +874,22 @@ local function ExtractGearStats(itemLink, visibleTooltip)
             info.sta = tonumber(stats["ITEM_MOD_STAMINA_SHORT"]) or 0
             info.int = tonumber(stats["ITEM_MOD_INTELLECT_SHORT"]) or 0
             info.spi = tonumber(stats["ITEM_MOD_SPIRIT_SHORT"]) or 0
-            info.critPct = tonumber(stats["ITEM_MOD_CRIT_RATING_SHORT"] or stats["ITEM_MOD_CRIT_MELEE_RATING_SHORT"]) or 0
-            info.spellCritPct = tonumber(stats["ITEM_MOD_CRIT_SPELL_RATING_SHORT"]) or 0
-            info.dodgePct = tonumber(stats["ITEM_MOD_DODGE_RATING_SHORT"]) or 0
-            info.parryPct = tonumber(stats["ITEM_MOD_PARRY_RATING_SHORT"]) or 0
-            info.blockPct = tonumber(stats["ITEM_MOD_BLOCK_RATING_SHORT"]) or 0
-            info.hitPct = tonumber(stats["ITEM_MOD_HIT_RATING_SHORT"] or stats["ITEM_MOD_HIT_MELEE_RATING_SHORT"]) or 0
-            info.defense = tonumber(stats["ITEM_MOD_DEFENSE_SKILL_RATING_SHORT"]) or 0
+            apiSecondary.crit = tonumber(stats["ITEM_MOD_CRIT_RATING_SHORT"]
+                or stats["ITEM_MOD_CRIT_MELEE_RATING_SHORT"]
+                or stats["ITEM_MOD_CRIT_RANGED_RATING_SHORT"]) or 0
+            apiSecondary.spellCrit = tonumber(stats["ITEM_MOD_CRIT_SPELL_RATING_SHORT"]) or 0
+            apiSecondary.dodge = tonumber(stats["ITEM_MOD_DODGE_RATING_SHORT"]) or 0
+            apiSecondary.parry = tonumber(stats["ITEM_MOD_PARRY_RATING_SHORT"]) or 0
+            apiSecondary.block = tonumber(stats["ITEM_MOD_BLOCK_RATING_SHORT"]) or 0
+            apiSecondary.hit = tonumber(stats["ITEM_MOD_HIT_RATING_SHORT"]
+                or stats["ITEM_MOD_HIT_MELEE_RATING_SHORT"]
+                or stats["ITEM_MOD_HIT_RANGED_RATING_SHORT"]) or 0
+            apiSecondary.hitCR = (not stats["ITEM_MOD_HIT_RATING_SHORT"]
+                and not stats["ITEM_MOD_HIT_MELEE_RATING_SHORT"]
+                and stats["ITEM_MOD_HIT_RANGED_RATING_SHORT"])
+                and (CR_HIT_RANGED or 7) or (CR_HIT_MELEE or 6)
+            apiSecondary.spellHit = tonumber(stats["ITEM_MOD_HIT_SPELL_RATING_SHORT"]) or 0
+            apiSecondary.defense = tonumber(stats["ITEM_MOD_DEFENSE_SKILL_RATING_SHORT"]) or 0
             info.health = tonumber(stats["ITEM_MOD_HEALTH_SHORT"]) or 0
             info.hp5 = tonumber(stats["ITEM_MOD_HEALTH_REGEN_SHORT"]) or 0
             info.mp5 = tonumber(stats["ITEM_MOD_POWER_REGEN0_SHORT"]) or 0
@@ -682,14 +899,56 @@ local function ExtractGearStats(itemLink, visibleTooltip)
         end
     end
 
+    local parsedSecondary = {
+        critPct = 0,
+        spellCritPct = 0,
+        dodgePct = 0,
+        parryPct = 0,
+        blockPct = 0,
+        hitPct = 0,
+        spellHitPct = 0,
+        defense = 0,
+    }
+
     if visibleTooltip then
-        ParseTooltipLinesForGear(visibleTooltip, info)
+        ParseTooltipLinesForGear(visibleTooltip, info, parsedSecondary, playerLevel, tooltipData)
     else
         local scanner = GetItemTooltipScanner()
+        scanner:SetOwner(UIParent, "ANCHOR_NONE")
         scanner:ClearLines()
-        scanner:SetHyperlink(itemLink)
-        ParseTooltipLinesForGear(scanner, info)
+        local loaded = false
+        if inventorySlot and scanner.SetInventoryItem then
+            local okInv, hasItem = pcall(scanner.SetInventoryItem, scanner, "player", inventorySlot)
+            if okInv and hasItem and (scanner:NumLines() or 0) > 0 then
+                loaded = true
+            end
+        end
+        if not loaded and scanner.SetHyperlink then
+            scanner:ClearLines()
+            pcall(scanner.SetHyperlink, scanner, itemLink)
+        end
+        ParseTooltipLinesForGear(scanner, info, parsedSecondary, playerLevel, nil)
     end
+
+    local usesRatings = (FeralCalc and FeralCalc.UsesCombatRatings) and FeralCalc:UsesCombatRatings() or false
+    local function ResolveSecondary(parsedVal, apiVal, crIndex)
+        if parsedVal and parsedVal > 0 then
+            return parsedVal
+        end
+        if apiVal and apiVal > 0 then
+            return usesRatings and ConvertRating(crIndex, apiVal, playerLevel) or apiVal
+        end
+        return 0
+    end
+
+    info.critPct = ResolveSecondary(parsedSecondary.critPct, apiSecondary.crit, CR_CRIT_MELEE or 9)
+    info.spellCritPct = ResolveSecondary(parsedSecondary.spellCritPct, apiSecondary.spellCrit, CR_CRIT_SPELL or 11)
+    info.dodgePct = ResolveSecondary(parsedSecondary.dodgePct, apiSecondary.dodge, CR_DODGE or 3)
+    info.parryPct = ResolveSecondary(parsedSecondary.parryPct, apiSecondary.parry, CR_PARRY or 4)
+    info.blockPct = ResolveSecondary(parsedSecondary.blockPct, apiSecondary.block, CR_BLOCK or 5)
+    info.hitPct = ResolveSecondary(parsedSecondary.hitPct, apiSecondary.hit, apiSecondary.hitCR)
+    info.spellHitPct = ResolveSecondary(parsedSecondary.spellHitPct, apiSecondary.spellHit, CR_HIT_SPELL or 8)
+    info.defense = ResolveSecondary(parsedSecondary.defense, apiSecondary.defense, CR_DEFENSE_SKILL or 2)
 
     if info.ap == 0 and info.equipAP > 0 then
         info.ap = info.equipAP
@@ -745,26 +1004,38 @@ function FeralCalc:AppendItemTooltip(tooltip, tooltipData)
         return
     end
 
-    local equippedLink
+    local equippedLink, equippedSlot
     if type(slotMapping) == "table" then
         local link1 = (type(GetInventoryItemLink) == "function") and SafeText(GetInventoryItemLink("player", slotMapping[1]))
         local link2 = (type(GetInventoryItemLink) == "function") and SafeText(GetInventoryItemLink("player", slotMapping[2]))
         if link1 == itemLink or link2 == itemLink then
             return
         end
-        equippedLink = link1 or link2
+        if link1 then
+            equippedLink = link1
+            equippedSlot = slotMapping[1]
+        elseif link2 then
+            equippedLink = link2
+            equippedSlot = slotMapping[2]
+        end
     else
         equippedLink = (type(GetInventoryItemLink) == "function") and SafeText(GetInventoryItemLink("player", slotMapping))
+        equippedSlot = slotMapping
         if equippedLink == itemLink then
             return
         end
     end
 
-    local newGear = ExtractGearStats(itemLink, tooltip)
-    local eqGear = equippedLink and ExtractGearStats(equippedLink, nil) or {
+    local s = self:GetMitigationStats()
+    local classFile = s.classFile
+    local talents = s.talents or {}
+
+    local newGear = ExtractGearStats(itemLink, tooltip, nil, s.playerLevel, tooltipData)
+    local eqGear = equippedLink and ExtractGearStats(equippedLink, nil, equippedSlot, s.playerLevel, nil) or {
         dps = 0, speed = 0, minDmg = 0, maxDmg = 0, armor = 0,
         ap = 0, equipAP = 0, str = 0, agi = 0, sta = 0, int = 0, spi = 0,
-        critPct = 0, spellCritPct = 0, dodgePct = 0, parryPct = 0, blockPct = 0, hitPct = 0, defense = 0,
+        critPct = 0, spellCritPct = 0, dodgePct = 0, parryPct = 0, blockPct = 0,
+        hitPct = 0, spellHitPct = 0, defense = 0,
         health = 0, hp5 = 0, mp5 = 0, spellPower = 0, holySpellPower = 0, healingPower = 0,
         totalHealing = 0, enchantProcDPS = 0, physEnchantDPS = 0, magicEnchantDPS = 0,
         enchantIgnoresArmor = false,
@@ -774,10 +1045,11 @@ function FeralCalc:AppendItemTooltip(tooltip, tooltipData)
     if equipLoc == "INVTYPE_2HWEAPON" and type(GetInventoryItemLink) == "function" then
         local link17 = SafeText(GetInventoryItemLink("player", 17))
         if link17 and link17 ~= itemLink then
-            local eqOH = ExtractGearStats(link17, nil)
+            local eqOH = ExtractGearStats(link17, nil, 17, s.playerLevel, nil)
             local sumKeys = {
                 "armor", "ap", "str", "agi", "sta", "int", "spi",
-                "critPct", "spellCritPct", "dodgePct", "parryPct", "blockPct", "hitPct", "defense",
+                "critPct", "spellCritPct", "dodgePct", "parryPct", "blockPct",
+                "hitPct", "spellHitPct", "defense",
                 "health", "hp5", "mp5", "spellPower", "holySpellPower", "healingPower",
                 "totalHealing", "enchantProcDPS", "physEnchantDPS", "magicEnchantDPS",
             }
@@ -793,10 +1065,6 @@ function FeralCalc:AppendItemTooltip(tooltip, tooltipData)
     end
 
     tooltip.feralCalcLastItem = itemLink
-
-    local s = self:GetMitigationStats()
-    local classFile = s.classFile
-    local talents = s.talents or {}
 
     local isDruid = (classFile == "DRUID")
     local isCat = (isDruid and s.formKey == "CAT")
@@ -831,6 +1099,7 @@ function FeralCalc:AppendItemTooltip(tooltip, tooltipData)
     local deltaSpi = newGear.spi - eqGear.spi
     local deltaDef = newGear.defense - eqGear.defense
     local deltaHit = newGear.hitPct - eqGear.hitPct
+    local deltaSpellHit = (newGear.spellHitPct or 0) - (eqGear.spellHitPct or 0)
     local deltaSP = newGear.spellPower - eqGear.spellPower
     local deltaOnlyHolySP = newGear.holySpellPower - eqGear.holySpellPower
     local deltaHolySP = deltaSP + deltaOnlyHolySP
@@ -874,7 +1143,7 @@ function FeralCalc:AppendItemTooltip(tooltip, tooltipData)
         or (math.abs(deltaParry) > 0.01) or (math.abs(deltaBlock) > 0.01)
         or (math.abs(deltaArmor) >= 1) or (math.abs(deltaHP) >= 1)
         or (math.abs(deltaHP5) >= 1)
-        or (math.abs(deltaHit) > 0.01) or (math.abs(deltaDef) >= 1)
+        or (math.abs(deltaHit) > 0.01) or (math.abs(deltaSpellHit) > 0.01) or (math.abs(deltaDef) >= 1)
         or (math.abs(deltaHolySP) >= 1) or hasHealerDelta
     if not hasAnyDelta then
         return
@@ -939,9 +1208,10 @@ function FeralCalc:AppendItemTooltip(tooltip, tooltipData)
             local rfAllMult, rfHolyMult = self:GetRighteousFuryMultipliers(talents)
             local mhSpeed = (s.mainSpeed and s.mainSpeed > 0) and s.mainSpeed or 2.0
             local hasConsec = (self.HighestKnownRankByName and self.HighestKnownRankByName["Consecration"]) ~= nil
-            local spToHolyDPS = (0.10 / mhSpeed) + 0.05 + (hasConsec and (0.33 / 8.0) or 0)
+            local spToHolyTPS = (s.paladinSP and s.paladinSP.spToBaseHolyTPS)
+                or ((0.10 / mhSpeed) + 0.05 + (hasConsec and (0.33 / 8.0) or 0))
             local physTPS = deltaPostArmorDPS * rfAllMult
-            local holySpTPS = deltaHolySP * spToHolyDPS * rfHolyMult
+            local holySpTPS = deltaHolySP * spToHolyTPS * rfHolyMult
             local totalPalTPS = physTPS + holySpTPS
             if math.abs(totalPalTPS) > 0.05 then
                 local threatText
@@ -997,6 +1267,9 @@ function FeralCalc:AppendItemTooltip(tooltip, tooltipData)
     end
     if math.abs(deltaHit) > 0.01 then
         tooltip:AddDoubleLine("  |cFFFFCC00Hit Chance:|r", FormatDelta(deltaHit, "%", 1))
+    end
+    if math.abs(deltaSpellHit) > 0.01 then
+        tooltip:AddDoubleLine("  |cFF00CCFFSpell Hit:|r", FormatDelta(deltaSpellHit, "%", 1))
     end
     if math.abs(deltaDodge) > 0.01 then
         tooltip:AddDoubleLine("  |cFF66FF99Dodge Chance:|r", FormatDelta(deltaDodge, "%", 2))
