@@ -1,5 +1,14 @@
 # Changelog
 
+## [v1.7.1] - 2026-12-08
+
+### Fixed
+- **Defense Skill Totals (Talents & Enchants)**: Fixed Defense skill undercounting on WoW: Forever when combining Defense Rating with flat Defense from talents (such as *Anticipation* for Warriors, Paladins, and Shamans), gear enchants (both flat `+Defense` and `+Defense Rating`), active set bonuses, and active socket bonuses.
+- **Defense Enchant Tooltip Parsing**: Updated gear comparison tooltips to recognize additional Defense enchant formats (such as `Defense +3`, `+7 Defense` in multi-stat enchants, `+3 Defense Skill`, and `Defense Rating +12`) and refresh stats immediately when enchanting equipped gear.
+
+### Added
+- **Defense Skill Breakdown Tooltip**: Hovering **Defense Skill** on the Character Sheet now displays exact `From Defense Rating`, `From Enchants / Flat Gear`, and `From Talents` lines when present.
+
 ## [v1.7.0] - 2026-12-07
 
 ### Added
