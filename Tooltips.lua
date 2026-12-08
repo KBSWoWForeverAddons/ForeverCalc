@@ -710,17 +710,28 @@ local function ParseStatLineText(cleanLeft, cleanRight, info, parsedSecondary, p
             end
 
             -- Defense (flat skill first, then rating)
-            local def = low:match("increased defense %+([%d%.]+)")
-                or low:match("defense skill by ([%d%.]+)")
-                or low:match("^%+([%d%.]+)%s+defense$")
-            if def then
-                parsedSecondary.defense = parsedSecondary.defense + (tonumber(def) or 0)
-            else
-                local defR = low:match("defense rating by (%d+)")
-                    or low:match("^%+(%d+)%s+defense rating")
-                if defR then
+            if FeralCalc and FeralCalc.ParseDefenseFromText then
+                local flatDef, ratingDef = FeralCalc:ParseDefenseFromText(cleanLeft)
+                if flatDef > 0 then
+                    parsedSecondary.defense = parsedSecondary.defense + flatDef
+                end
+                if ratingDef > 0 then
                     parsedSecondary.defense = parsedSecondary.defense
-                        + ConvertRating(CR_DEFENSE_SKILL or 2, tonumber(defR) or 0, playerLevel)
+                        + ConvertRating(CR_DEFENSE_SKILL or 2, ratingDef, playerLevel)
+                end
+            else
+                local def = low:match("increased defense %+([%d%.]+)")
+                    or low:match("defense skill by ([%d%.]+)")
+                    or low:match("^%+([%d%.]+)%s+defense$")
+                if def then
+                    parsedSecondary.defense = parsedSecondary.defense + (tonumber(def) or 0)
+                else
+                    local defR = low:match("defense rating by (%d+)")
+                        or low:match("^%+(%d+)%s+defense rating")
+                    if defR then
+                        parsedSecondary.defense = parsedSecondary.defense
+                            + ConvertRating(CR_DEFENSE_SKILL or 2, tonumber(defR) or 0, playerLevel)
+                    end
                 end
             end
 

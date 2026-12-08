@@ -851,7 +851,7 @@ function FeralCalc:GetTalentStats()
         tabNames = {},
     }
 
-    local function RecordTalent(tab, index, name, rank, maxRank)
+    local function RecordTalent(tab, index, name, rank, maxRank, spellID, entryID)
         name = SafeString(name)
         if not name then return end
         rank = SafeNumber(rank, 0)
@@ -879,6 +879,8 @@ function FeralCalc:GetTalentStats()
                 name = name,
                 rank = rank,
                 maxRank = maxRank,
+                spellID = spellID,
+                entryID = entryID,
             })
         elseif rank > 0 then
             table.insert(talents.discovered, {
@@ -887,6 +889,8 @@ function FeralCalc:GetTalentStats()
                 name = name,
                 rank = rank,
                 maxRank = maxRank,
+                spellID = spellID,
+                entryID = entryID,
             })
         end
     end
@@ -967,7 +971,7 @@ function FeralCalc:GetTalentStats()
                                         local okDef, defInfo = pcall(C_Traits.GetDefinitionInfo, entryInfo.definitionID)
                                         if okDef and type(defInfo) == "table" then
                                             local name = SafeString(defInfo.overrideName) or self:GetSpellNameByID(defInfo.spellID)
-                                            RecordTalent(tabKey, nodeID, name, rank, maxRank)
+                                            RecordTalent(tabKey, nodeID, name, rank, maxRank, defInfo.spellID, entryID)
                                         end
                                     end
                                 end
@@ -1121,58 +1125,356 @@ end
 -- ============================================================================
 -- SAFE DEFENSE SKILL READER (Supports Classic UnitDefense & Forever 16001)
 -- ============================================================================
-function FeralCalc:GetPlayerDefense()
-    local playerLevel = (type(UnitLevel) == "function" and SafeNumber(UnitLevel("player"), 60)) or 60
-    if playerLevel <= 0 then playerLevel = 60 end
-    local defaultBase = playerLevel * 5
+local defenseGearScanner
+local defenseTalentScanner
 
-    if type(UnitDefense) == "function" then
-        local ok, baseDef, armorDef = pcall(UnitDefense, "player")
-        if ok and SafeNumber(baseDef, 0) > 0 then
-            return SafeNumber(baseDef, defaultBase), SafeNumber(armorDef, 0)
+function FeralCalc:ParseDefenseFromText(txt)
+    txt = SafeString(txt)
+    if not txt or txt == "" then return 0, 0 end
+    local clean = txt:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):match("^%s*(.-)%s*$") or ""
+    if clean == "" then return 0, 0 end
+    local low = clean:lower()
+
+    if low:find("^use:") or low:find("chance on hit") or low:find("chance on being hit")
+        or low:find("when struck") or low:find("for %d+ sec") or low:find("over %d+ sec") then
+        return 0, 0
+    end
+
+    local ratingStr = low:match("defense rating by (%d+)")
+        or low:match("%+(%d+)%s+defense rating")
+        or low:match("defense rating%s*%+(%d+)")
+    if ratingStr then
+        return 0, tonumber(ratingStr) or 0
+    end
+
+    if not low:find("rating", 1, true) then
+        local flatStr = low:match("increased defense %+([%d%.]+)")
+            or low:match("defense skill by ([%d%.]+)")
+            or low:match("increases?%s+your%s+defense%s+by%s+([%d%.]+)")
+            or low:match("increases?%s+defense%s+by%s+([%d%.]+)")
+            or low:match("%+([%d%.]+)%s+defense%s+skill")
+            or low:match("%+([%d%.]+)%s+defense%f[%A]")
+            or low:match("defense%s+skill%s*%+([%d%.]+)")
+            or low:match("defense%s*%+([%d%.]+)")
+        if flatStr then
+            return tonumber(flatStr) or 0, 0
         end
     end
 
-    if type(GetNumSkillLines) == "function" and type(GetSkillLineInfo) == "function" then
+    return 0, 0
+end
+
+function FeralCalc:GetGearDefense()
+    if type(GetInventoryItemLink) ~= "function" then
+        return 0, 0
+    end
+
+    local slotLinks = {}
+    for slot = 1, 18 do
+        local okLink, link = pcall(GetInventoryItemLink, "player", slot)
+        slotLinks[slot] = (okLink and SafeString(link)) or ""
+    end
+
+    local cacheKey = table.concat(slotLinks, "|")
+    if self.defGearCacheKey == cacheKey then
+        return self.cachedGearFlatDef or 0, self.cachedGearRatingDef or 0
+    end
+
+    if not defenseGearScanner and type(CreateFrame) == "function" and UIParent then
+        defenseGearScanner = CreateFrame("GameTooltip", "FeralCalcDefenseScanner", UIParent, "GameTooltipTemplate")
+        defenseGearScanner:SetOwner(UIParent, "ANCHOR_NONE")
+    end
+
+    local getItemStats = (C_Item and type(C_Item.GetItemStats) == "function" and C_Item.GetItemStats)
+        or (type(GetItemStats) == "function" and GetItemStats)
+
+    local totalFlat = 0
+    local totalRating = 0
+    local seenSetLines = {}
+
+    for slot = 1, 18 do
+        local link = slotLinks[slot]
+        if link ~= "" then
+            local slotFlat = 0
+            local slotRating = 0
+
+            if defenseGearScanner then
+                defenseGearScanner:ClearLines()
+                local loaded = false
+                if defenseGearScanner.SetInventoryItem then
+                    local okInv, hasItem = pcall(defenseGearScanner.SetInventoryItem, defenseGearScanner, "player", slot)
+                    if okInv and hasItem and (defenseGearScanner:NumLines() or 0) > 0 then
+                        loaded = true
+                    end
+                end
+                if not loaded and defenseGearScanner.SetHyperlink then
+                    defenseGearScanner:ClearLines()
+                    pcall(defenseGearScanner.SetHyperlink, defenseGearScanner, link)
+                end
+
+                local numLines = defenseGearScanner:NumLines() or 0
+                for i = 2, numLines do
+                    local fs = _G["FeralCalcDefenseScannerTextLeft" .. i]
+                    local txt = fs and SafeString(fs:GetText())
+                    if txt and txt ~= "" then
+                        local isSetLine = txt:match("^%(%d+%)%s*[Ss]et:") or txt:match("^[Ss]et:")
+                        local isSocketBonus = txt:match("^[Ss]ocket [Bb]onus:")
+                        if isSetLine or isSocketBonus then
+                            local r, g = 1, 1
+                            if fs.GetTextColor then
+                                local okC, cr, cg = pcall(fs.GetTextColor, fs)
+                                if okC and cr and cg then
+                                    r, g = cr, cg
+                                end
+                            end
+                            if g > 0.7 and r < 0.4 then
+                                local fVal, rVal = self:ParseDefenseFromText(txt)
+                                if isSetLine then
+                                    if not seenSetLines[txt] then
+                                        seenSetLines[txt] = true
+                                        totalFlat = totalFlat + fVal
+                                        totalRating = totalRating + rVal
+                                    end
+                                else
+                                    slotFlat = slotFlat + fVal
+                                    slotRating = slotRating + rVal
+                                end
+                            end
+                        else
+                            local fVal, rVal = self:ParseDefenseFromText(txt)
+                            slotFlat = slotFlat + fVal
+                            slotRating = slotRating + rVal
+                        end
+                    end
+                end
+            end
+
+            if slotFlat == 0 and slotRating == 0 and getItemStats then
+                local okStats, itemStats = pcall(getItemStats, link)
+                if okStats and type(itemStats) == "table" then
+                    local rawStat = SafeNumber(tonumber(itemStats["ITEM_MOD_DEFENSE_SKILL_RATING_SHORT"]), 0)
+                    if rawStat > 0 then
+                        if self:UsesCombatRatings() then
+                            slotRating = slotRating + rawStat
+                        else
+                            slotFlat = slotFlat + rawStat
+                        end
+                    end
+                end
+            end
+
+            totalFlat = totalFlat + slotFlat
+            totalRating = totalRating + slotRating
+        end
+    end
+
+    self.defGearCacheKey = cacheKey
+    self.cachedGearFlatDef = totalFlat
+    self.cachedGearRatingDef = totalRating
+    return totalFlat, totalRating
+end
+
+function FeralCalc:GetTalentDefenseBonus(talents, classFile)
+    talents = talents or self:GetTalentStats()
+    classFile = classFile or select(1, self:GetPlayerClass())
+
+    local keyParts = { tostring(classFile or "") }
+    local discovered = (talents and talents.discovered) or {}
+    for _, t in ipairs(discovered) do
+        local r = SafeNumber(t.rank, 0)
+        if r > 0 and SafeString(t.name) then
+            table.insert(keyParts, t.name .. ":" .. tostring(r))
+        end
+    end
+    local cacheKey = table.concat(keyParts, "|") .. "|ant:" .. tostring((talents and talents.anticipation) or 0)
+    if self.defTalentCacheKey == cacheKey then
+        return self.cachedTalentDef or 0
+    end
+
+    if not defenseTalentScanner and type(CreateFrame) == "function" and UIParent then
+        defenseTalentScanner = CreateFrame("GameTooltip", "FeralCalcTalentDefScanner", UIParent, "GameTooltipTemplate")
+        defenseTalentScanner:SetOwner(UIParent, "ANCHOR_NONE")
+    end
+
+    local totalTalentDef = 0
+    local handledAnticipation = false
+
+    for _, t in ipairs(discovered) do
+        local rank = SafeNumber(t.rank, 0)
+        local tName = SafeString(t.name)
+        if rank > 0 and tName then
+            local desc = nil
+            if defenseTalentScanner then
+                local loaded = false
+                if t.entryID and defenseTalentScanner.SetTraitEntry then
+                    defenseTalentScanner:ClearLines()
+                    local okT = pcall(defenseTalentScanner.SetTraitEntry, defenseTalentScanner, t.entryID, rank)
+                    if okT and (defenseTalentScanner:NumLines() or 0) > 0 then
+                        loaded = true
+                    end
+                elseif type(t.tab) == "number" and type(t.index) == "number" and defenseTalentScanner.SetTalent then
+                    defenseTalentScanner:ClearLines()
+                    local okT = pcall(defenseTalentScanner.SetTalent, defenseTalentScanner, t.tab, t.index)
+                    if okT and (defenseTalentScanner:NumLines() or 0) > 0 then
+                        loaded = true
+                    end
+                end
+                if loaded then
+                    local parts = {}
+                    local numLines = defenseTalentScanner:NumLines() or 0
+                    for i = 2, numLines do
+                        local fs = _G["FeralCalcTalentDefScannerTextLeft" .. i]
+                        local txt = fs and SafeString(fs:GetText())
+                        if txt and txt ~= "" then
+                            table.insert(parts, txt)
+                        end
+                    end
+                    if #parts > 0 then
+                        desc = table.concat(parts, " ")
+                    end
+                end
+            end
+
+            if (not desc or desc == "") and t.spellID then
+                desc = self:GetSpellDescriptionText(t.spellID)
+            end
+
+            local parsed = 0
+            local lowDesc = ""
+            if desc and desc ~= "" then
+                local cleanDesc = desc:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+                local nextIdx = cleanDesc:lower():find("next rank", 1, true)
+                if nextIdx then
+                    cleanDesc = cleanDesc:sub(1, nextIdx - 1)
+                end
+                lowDesc = cleanDesc:lower()
+                if not lowDesc:find("defense rating", 1, true) then
+                    local valStr, pctSign = lowDesc:match("increases?%s+your%s+defense%s+skill%s+by%s+(%d+)(%%?)")
+                    if not valStr then valStr, pctSign = lowDesc:match("increases?%s+defense%s+skill%s+by%s+(%d+)(%%?)") end
+                    if not valStr then valStr, pctSign = lowDesc:match("defense%s+skill%s+by%s+(%d+)(%%?)") end
+                    if not valStr then valStr, pctSign = lowDesc:match("increases?%s+your%s+defense%s+by%s+(%d+)(%%?)") end
+                    if not valStr then valStr, pctSign = lowDesc:match("increases?%s+defense%s+by%s+(%d+)(%%?)") end
+                    if valStr and pctSign ~= "%" then
+                        parsed = tonumber(valStr) or 0
+                    end
+                end
+            end
+
+            if parsed > 0 then
+                totalTalentDef = totalTalentDef + parsed
+                if tName:lower() == "anticipation" then
+                    handledAnticipation = true
+                end
+            elseif tName:lower() == "anticipation" then
+                handledAnticipation = true
+                if not lowDesc:find("dodge", 1, true) then
+                    if classFile == "WARRIOR" or classFile == "PALADIN" then
+                        totalTalentDef = totalTalentDef + (rank * (self:IsForeverClient() and 4 or 2))
+                    elseif classFile == "SHAMAN" then
+                        totalTalentDef = totalTalentDef + (rank * 2)
+                    end
+                end
+            end
+        end
+    end
+
+    if not handledAnticipation and (talents and (talents.anticipation or 0) > 0) then
+        if classFile == "WARRIOR" or classFile == "PALADIN" then
+            totalTalentDef = totalTalentDef + (talents.anticipation * (self:IsForeverClient() and 4 or 2))
+        end
+    end
+
+    self.defTalentCacheKey = cacheKey
+    self.cachedTalentDef = totalTalentDef
+    return totalTalentDef
+end
+
+function FeralCalc:GetPlayerDefense(talents, classFile)
+    local playerLevel = (type(UnitLevel) == "function" and SafeNumber(UnitLevel("player"), 60)) or 60
+    if playerLevel <= 0 then playerLevel = 60 end
+    local defaultBase = playerLevel * 5
+    local usesRatings = self:UsesCombatRatings()
+
+    local apiBase, apiMod = nil, nil
+    if type(UnitDefense) == "function" then
+        local ok, bDef, aDef = pcall(UnitDefense, "player")
+        if ok and SafeNumber(bDef, 0) > 0 then
+            apiBase = SafeNumber(bDef, defaultBase)
+            apiMod = SafeNumber(aDef, 0)
+        end
+    end
+
+    local skillBase, skillMod = nil, nil
+    if not apiBase and type(GetNumSkillLines) == "function" and type(GetSkillLineInfo) == "function" then
         local ok, numSkills = pcall(GetNumSkillLines)
         if ok and SafeNumber(numSkills, 0) > 0 then
             local defLocale = SafeString(DEFENSE) or "Defense"
             for i = 1, numSkills do
                 local okLine, sName, isHeader, _, sRank, _, sMod = pcall(GetSkillLineInfo, i)
                 if okLine and not isHeader and SafeString(sName) and (sName == defLocale or sName == "Defense") then
-                    return SafeNumber(sRank, defaultBase), SafeNumber(sMod, 0)
+                    skillBase = SafeNumber(sRank, defaultBase)
+                    skillMod = SafeNumber(sMod, 0)
+                    break
                 end
             end
         end
     end
 
-    local bonusDef = 0
+    if not usesRatings and (apiBase or skillBase) then
+        local src = apiBase and "UnitDefense" or "SkillLine"
+        return (apiBase or skillBase), (apiMod or skillMod or 0), {
+            source = src,
+            ratingDef = 0,
+            gearFlatDef = 0,
+            talentDef = 0,
+        }
+    end
+
+    local baseDef = apiBase or skillBase or defaultBase
+    local apiBonus = apiMod or skillMod or 0
+
+    local ratingFromAPI = 0
     if type(GetCombatRatingBonus) == "function" then
         local ok, bonus = pcall(GetCombatRatingBonus, CR_DEFENSE_SKILL or 2)
         if ok and SafeNumber(bonus, 0) > 0 then
-            bonusDef = SafeNumber(bonus, 0)
+            ratingFromAPI = SafeNumber(bonus, 0)
         end
     end
 
-    if bonusDef == 0 and C_Item and type(C_Item.GetItemStats) == "function" and type(GetInventoryItemLink) == "function" then
-        local rawDefStat = 0
-        for slot = 1, 18 do
-            local okLink, link = pcall(GetInventoryItemLink, "player", slot)
-            if okLink and SafeString(link) then
-                local ok, stats = pcall(C_Item.GetItemStats, link)
-                if ok and type(stats) == "table" then
-                    rawDefStat = rawDefStat + SafeNumber(stats["ITEM_MOD_DEFENSE_SKILL_RATING_SHORT"], 0)
-                end
-            end
-        end
-        if rawDefStat > 0 then
-            bonusDef = self:UsesCombatRatings()
-                and self:ConvertCombatRatingToBonus(CR_DEFENSE_SKILL or 2, rawDefStat, playerLevel)
-                or rawDefStat
+    local gearFlatDef, gearRawRating = self:GetGearDefense()
+    local ratingFromGear = 0
+    if gearRawRating > 0 then
+        ratingFromGear = usesRatings
+            and self:ConvertCombatRatingToBonus(CR_DEFENSE_SKILL or 2, gearRawRating, playerLevel)
+            or gearRawRating
+    end
+
+    local effectiveRatingDef = math.max(ratingFromAPI, ratingFromGear)
+    local talentDef = self:GetTalentDefenseBonus(talents, classFile)
+    local compositeBonus = effectiveRatingDef + gearFlatDef + talentDef
+
+    local apiFromPct = 0
+    if type(GetDodgeBlockParryChanceFromDefense) == "function" then
+        local ok, pct = pcall(GetDodgeBlockParryChanceFromDefense)
+        if ok and SafeNumber(pct, 0) > 0 then
+            apiFromPct = SafeNumber(pct, 0) / 0.04
         end
     end
 
-    return defaultBase, bonusDef
+    local finalBonus = math.max(apiBonus, compositeBonus, apiFromPct)
+    local source = "Composite"
+    if apiBonus >= compositeBonus and apiBonus >= apiFromPct and apiBonus > 0 then
+        source = apiBase and "UnitDefense" or "SkillLine"
+    elseif apiFromPct > compositeBonus and apiFromPct > apiBonus then
+        source = "DefensePctAPI"
+    end
+
+    return baseDef, finalBonus, {
+        source = source,
+        ratingDef = effectiveRatingDef,
+        gearFlatDef = gearFlatDef,
+        talentDef = talentDef,
+    }
 end
 
 function FeralCalc:IsForeverClient()
@@ -1472,7 +1774,7 @@ function FeralCalc:GetMitigationStats()
     local armorNeeded63 = math.max(0, armorCapBoss - effectiveArmor)
 
     -- Defense Skill & Critical Hit Immunity
-    local baseDefense, armorDefense = self:GetPlayerDefense()
+    local baseDefense, armorDefense, defBreakdown = self:GetPlayerDefense(talents, classFile)
     local exactDefense = baseDefense + armorDefense
     local totalDefense = math.floor(exactDefense + 0.5)
 
@@ -1827,6 +2129,10 @@ function FeralCalc:GetMitigationStats()
         baseDefense = baseDefense,
         armorDefense = armorDefense,
         totalDefense = totalDefense,
+        defenseFromRating = defBreakdown and defBreakdown.ratingDef or 0,
+        defenseFromGearFlat = defBreakdown and defBreakdown.gearFlatDef or 0,
+        defenseFromTalents = defBreakdown and defBreakdown.talentDef or 0,
+        defenseSource = defBreakdown and defBreakdown.source or "Unknown",
         dodgePct = dodgePct,
         parryPct = parryPct,
         blockPct = blockPct,
@@ -3957,8 +4263,10 @@ function FeralCalc:DumpDebugInfo()
         stats.effectiveArmor, stats.baseArmor, stats.dr60Pct, stats.dr63Pct
     ))
     self:Print(string.format(
-        "Defense: %d (%d+%.1f) | Dodge=%.2f%% | Parry=%.2f%% | Block=%.2f%% | Miss=%.2f%% | Table=%.2f%%",
-        stats.totalDefense, stats.baseDefense, stats.armorDefense, stats.dodgePct, stats.parryPct, stats.blockPct, stats.bossMissPct, stats.combatTablePct
+        "Defense: %d (%d+%.1f) [Rating=+%.1f, GearFlat=+%d, Talent=+%d, Src=%s] | Dodge=%.2f%% | Parry=%.2f%% | Block=%.2f%% | Miss=%.2f%% | Table=%.2f%%",
+        stats.totalDefense, stats.baseDefense, stats.armorDefense,
+        stats.defenseFromRating or 0, stats.defenseFromGearFlat or 0, stats.defenseFromTalents or 0, tostring(stats.defenseSource or "?"),
+        stats.dodgePct, stats.parryPct, stats.blockPct, stats.bossMissPct, stats.combatTablePct
     ))
     self:Print(string.format(
         "HP5: %d (Gear=%d, Buff=%d, %.1f HPS) | 1%% Dodge Break-Even: %.0f post-armor DPS",

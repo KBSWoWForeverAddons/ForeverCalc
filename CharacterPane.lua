@@ -366,6 +366,15 @@ function FeralCalc:CreateCharacterPane()
     AddStatRow("defense", "Defense Skill:", "Defense Skill", function(tt, s)
         tt:AddDoubleLine("Base Defense:", tostring(s.baseDefense), 1, 1, 1, 1, 1, 1)
         tt:AddDoubleLine("Bonus Defense:", string.format("+%d", math.floor(s.armorDefense + 0.5)), 1, 1, 1, 0, 1, 0)
+        if (s.defenseFromRating or 0) > 0 then
+            tt:AddDoubleLine("  From Defense Rating:", string.format("+%.1f", s.defenseFromRating), 0.8, 0.8, 0.8, 0.4, 1, 0.6)
+        end
+        if (s.defenseFromGearFlat or 0) > 0 then
+            tt:AddDoubleLine("  From Enchants / Flat Gear:", string.format("+%d", math.floor(s.defenseFromGearFlat + 0.5)), 0.8, 0.8, 0.8, 0.4, 0.8, 1)
+        end
+        if (s.defenseFromTalents or 0) > 0 then
+            tt:AddDoubleLine("  From Talents:", string.format("+%d", math.floor(s.defenseFromTalents + 0.5)), 0.8, 0.8, 0.8, 0.4, 0.8, 1)
+        end
         tt:AddLine("Each point of Defense grants +0.04% Miss, +0.04% Dodge, +0.04% Parry, +0.04% Block, and -0.04% Boss Crit.", 0.8, 0.8, 0.8, true)
     end)
 
@@ -1930,6 +1939,7 @@ local trackedEvents = {
     "PLAYER_DAMAGE_DONE_MODS",
     "UPDATE_SHAPESHIFT_FORM",
     "PLAYER_EQUIPMENT_CHANGED",
+    "UNIT_INVENTORY_CHANGED",
     "CHARACTER_POINTS_CHANGED",
     "UNIT_PET",
     "PET_UI_UPDATE",
@@ -1981,6 +1991,10 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
             return
         end
         if arg1 and arg1 ~= "player" and event:find("^UNIT_") then
+            return
+        end
+        if event == "UNIT_INVENTORY_CHANGED" then
+            FeralCalc:UpdateCharacterPane()
             return
         end
         FeralCalc:UpdateCharacterPane()
